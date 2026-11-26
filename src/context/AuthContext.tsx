@@ -101,28 +101,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithGoogle = async (redirectUrl?: string): Promise<AuthUser | null> => {
     try {
-      // In native Capacitor or if popup is blocked, use redirect
-      if (Capacitor.isNativePlatform()) {
-        await signInWithRedirect(auth, googleProvider);
-        return null;
-      }
-
-      // On web browser, popup is standard and doesn't wipe current route state
+      // Use Popup sign-in for seamless in-app Google authentication on both Capacitor mobile and Web
       const result = await signInWithPopup(auth, googleProvider);
       const formatted = formatFirebaseUser(result.user);
       setRawUser(result.user);
       setUser(formatted);
       return formatted;
     } catch (err: any) {
-      console.warn('[FirebaseAuth] Popup sign-in error, trying redirect fallback:', err);
-      if (err.code === 'auth/popup-blocked' || err.code === 'auth/popup-closed-by-user') {
-        try {
-          await signInWithRedirect(auth, googleProvider);
-          return null;
-        } catch (redirErr) {
-          console.error('[FirebaseAuth] Redirect fallback error:', redirErr);
-          throw redirErr;
-        }
+      console.warn('[FirebaseAuth] Google sign-in error:', err);
+      if (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request') {
+        return null;
       }
       throw err;
     }
