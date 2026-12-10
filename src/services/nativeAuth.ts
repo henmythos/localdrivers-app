@@ -1,8 +1,22 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { App as CapApp } from '@capacitor/app';
 
 export const GOOGLE_CLIENT_ID = '1051897287119-f63j3d036r3ksbd28csd3itg8f9paug7.apps.googleusercontent.com';
+
+export interface NativeGoogleSignInResult {
+  idToken: string;
+  email?: string | null;
+  displayName?: string | null;
+  photoUrl?: string | null;
+}
+
+interface NativeGoogleAuthPlugin {
+  signIn(options?: { serverClientId?: string }): Promise<NativeGoogleSignInResult>;
+  signOut(): Promise<{ success: boolean }>;
+}
+
+const NativeGoogleAuth = registerPlugin<NativeGoogleAuthPlugin>('NativeGoogleAuth');
 
 export const nativeAuth = {
   getGoogleClientId(): string {
@@ -11,6 +25,20 @@ export const nativeAuth = {
 
   isNative(): boolean {
     return Capacitor.isNativePlatform();
+  },
+
+  /** Triggers in-app native Android Google Sign-In without leaving the app to Chrome. */
+  async signInWithGoogle(): Promise<NativeGoogleSignInResult> {
+    return NativeGoogleAuth.signIn({ serverClientId: GOOGLE_CLIENT_ID });
+  },
+
+  async signOutGoogle(): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    try {
+      await NativeGoogleAuth.signOut();
+    } catch (err) {
+      console.warn('[NativeGoogleAuth] Sign-out notice:', err);
+    }
   },
 
   // Setup app URL listener for OAuth deep-link redirects on Android

@@ -38,8 +38,15 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
       }
     } catch (err: any) {
       console.error('[GoogleAuthButton] Sign in error:', err);
-      // If user closed the popup, don't show an obnoxious error
-      if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') {
+      const msg = String(err?.message || '').toLowerCase();
+      // If user closed the popup or native sheet, don't show an error
+      if (
+        err?.code !== 'CANCELLED' &&
+        err?.code !== 'auth/popup-closed-by-user' &&
+        err?.code !== 'auth/cancelled-popup-request' &&
+        !msg.includes('cancelled') &&
+        !msg.includes('canceled')
+      ) {
         setError(err.message || 'Google sign in failed. Please try again.');
       }
     } finally {

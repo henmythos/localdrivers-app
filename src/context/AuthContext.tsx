@@ -1,14 +1,17 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { 
   onAuthStateChanged, 
-  signInWithPopup, 
-  signInWithRedirect, 
-  getRedirectResult, 
+  signInWithPopup,
+  signInWithRedirect,
+  signInWithCredential,
+  GoogleAuthProvider,
+  getRedirectResult,
   signOut as fbSignOut, 
   User as FirebaseUser 
 } from 'firebase/auth';
 import { auth, googleProvider } from '../services/firebase';
 import { Capacitor } from '@capacitor/core';
+import { nativeAuth } from '../services/nativeAuth';
 
 export interface AuthUser {
   id: string;
@@ -99,9 +102,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribe();
   }, []);
 
-  const signInWithGoogle = async (redirectUrl?: string): Promise<AuthUser | null> => {
+  const signInWithGoogle = async (_redirectUrl?: string): Promise<AuthUser | null> => {
     try {
-      // Use Popup sign-in for seamless in-app Google authentication on both Capacitor mobile and Web
+      // On Native Android/iOS (Capacitor), ALWAYS use the native in-app Google Account Picker.
+      // Never use signInWithPopup/signInWithRedirect here so users are never kicked out to Chrome.
+      if (Capacitor.isNativePlatform()) {
+        const nativeRes = await nativeAuth.signInWithGoogle();
+        if (!nativeRes?.idToken) {
+          throw new Error('Google sign-in did not return an ID token.');
+        }
+        const credential = GoogleAuthProvider.credential(nativeRes.idToken);
+        const result = await signInWithCredential(auth, credential);
+        const formatted = formatFirebaseUser(result.user);
+        setRawUser(result.user);
+        setUser(formatted);
+        return formatted;
+      }
+
+      // On Web browsers, signInWithPopup directly inside the user click preserves activation state
       const result = await signInWithPopup(auth, googleProvider);
       const formatted = formatFirebaseUser(result.user);
       setRawUser(result.user);
@@ -109,7 +127,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return formatted;
     } catch (err: any) {
       console.warn('[FirebaseAuth] Google sign-in error:', err);
-      if (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request') {
+      const msg = String(err?.message || '').toLowerCase();
+      if (
+        err?.code === 'CANCELLED' ||
+        err?.code === 'auth/popup-closed-by-user' ||
+        err?.code === 'auth/cancelled-popup-request' ||
+        msg.includes('cancelled') ||
+        msg.includes('canceled')
+      ) {
+        return null;
+      }
+      if (!Capacitor.isNativePlatform() && err?.code === 'auth/popup-blocked') {
+        await signInWithRedirect(auth, googleProvider);
         return null;
       }
       throw err;
@@ -119,6 +148,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOut = async (callback?: () => void): Promise<void> => {
     try {
       await fbSignOut(auth);
+      await nativeAuth.signOutGoogle();
       setRawUser(null);
       setUser(null);
       localStorage.removeItem('localdrivers_session_admin');

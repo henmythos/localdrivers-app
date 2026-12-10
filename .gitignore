@@ -8,6 +8,7 @@ build
 
 # Capacitor Android build outputs
 android/app/build
+android/app/release
 android/build
 android/.gradle
 android/captures

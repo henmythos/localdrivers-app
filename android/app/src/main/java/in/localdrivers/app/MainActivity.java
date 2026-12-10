@@ -8,6 +8,8 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // Must register custom plugins before super.onCreate initializes the Capacitor Bridge
+        registerPlugin(NativeGoogleAuthPlugin.class);
         super.onCreate(savedInstanceState);
     }
 
@@ -18,6 +20,9 @@ public class MainActivity extends BridgeActivity {
             WebView webView = this.getBridge().getWebView();
             WebSettings settings = webView.getSettings();
             settings.setDomStorageEnabled(true);
+            settings.setJavaScriptEnabled(true);
+            settings.setJavaScriptCanOpenWindowsAutomatically(true);
+            settings.setSupportMultipleWindows(false); // Keep popups & OAuth inside app WebView
             settings.setCacheMode(WebSettings.LOAD_DEFAULT);
             webView.setLayerType(WebView.LAYER_TYPE_HARDWARE, null);
         }
