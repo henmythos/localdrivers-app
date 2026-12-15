@@ -271,6 +271,43 @@ export async function initDb(): Promise<Client> {
       );
     `);
 
+    // 7. Device FCM Push Tokens Table
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS device_tokens (
+        token TEXT PRIMARY KEY,
+        role TEXT DEFAULT 'customer',
+        user_id TEXT,
+        email TEXT,
+        phone TEXT,
+        platform TEXT DEFAULT 'android',
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await db.execute(`CREATE INDEX IF NOT EXISTS idx_device_tokens_email ON device_tokens(email);`);
+    await db.execute(`CREATE INDEX IF NOT EXISTS idx_device_tokens_phone ON device_tokens(phone);`);
+    await db.execute(`CREATE INDEX IF NOT EXISTS idx_device_tokens_user_id ON device_tokens(user_id);`);
+
+    // 8. User In-App & Push Notifications Table
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        recipient_role TEXT DEFAULT 'customer',
+        recipient_id TEXT,
+        recipient_email TEXT,
+        recipient_phone TEXT,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        type TEXT DEFAULT 'info',
+        booking_id TEXT,
+        link TEXT,
+        is_read INTEGER DEFAULT 0,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await db.execute(`CREATE INDEX IF NOT EXISTS idx_notifications_recipient_id ON notifications(recipient_id);`);
+    await db.execute(`CREATE INDEX IF NOT EXISTS idx_notifications_recipient_email ON notifications(recipient_email);`);
+    await db.execute(`CREATE INDEX IF NOT EXISTS idx_notifications_recipient_phone ON notifications(recipient_phone);`);
+
     isInitialized = true;
     return db;
   } catch (err: any) {
@@ -430,6 +467,35 @@ export async function initDb(): Promise<Client> {
           key TEXT PRIMARY KEY,
           value TEXT NOT NULL,
           updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+
+      await dbClient.execute(`
+        CREATE TABLE IF NOT EXISTS device_tokens (
+          token TEXT PRIMARY KEY,
+          role TEXT DEFAULT 'customer',
+          user_id TEXT,
+          email TEXT,
+          phone TEXT,
+          platform TEXT DEFAULT 'android',
+          updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+
+      await dbClient.execute(`
+        CREATE TABLE IF NOT EXISTS notifications (
+          id TEXT PRIMARY KEY,
+          recipient_role TEXT DEFAULT 'customer',
+          recipient_id TEXT,
+          recipient_email TEXT,
+          recipient_phone TEXT,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL,
+          type TEXT DEFAULT 'info',
+          booking_id TEXT,
+          link TEXT,
+          is_read INTEGER DEFAULT 0,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
       `);
 

@@ -1,5 +1,6 @@
 import { initDb } from '../../db.js';
 import { verifyAdminAuth } from '../../auth.js';
+import { dispatchUserNotification } from '../../notifications.js';
 
 export default async function handler(req: any, res: any) {
   const reqId = `app-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -45,7 +46,7 @@ export default async function handler(req: any, res: any) {
     // Check if driver exists
     const cleanCode = String(driverId).replace(/^#/, '');
     const driverCheck = await db.execute({
-      sql: `SELECT id, name, status FROM drivers WHERE id = ? OR driver_code = ? OR driver_code = ?;`,
+      sql: `SELECT id, name, phone, email, status FROM drivers WHERE id = ? OR driver_code = ? OR driver_code = ?;`,
       args: [driverId, driverId, cleanCode]
     });
 
@@ -69,6 +70,19 @@ export default async function handler(req: any, res: any) {
         args: [holdVal, canonicalDriverId],
       });
 
+      await dispatchUserNotification(db, {
+        recipientRole: 'driver',
+        recipientId: canonicalDriverId,
+        recipientEmail: driverRow.email ? String(driverRow.email) : null,
+        recipientPhone: driverRow.phone ? String(driverRow.phone) : null,
+        title: holdVal ? 'Account Placed On Hold' : 'Account Hold Lifted',
+        body: holdVal
+          ? 'Your driver profile is temporarily paused. Please check Admin instructions or commission status.'
+          : 'Your account hold has been lifted. You can go online and accept rides again.',
+        type: holdVal ? 'driver_hold' : 'driver_unhold',
+        link: '/driver/dashboard',
+      });
+
       return res.status(200).json({
         success: true,
         driverId: canonicalDriverId,
@@ -87,6 +101,17 @@ export default async function handler(req: any, res: any) {
       await db.execute({
         sql: `UPDATE bookings SET commission_settled = 1, updated_at = CURRENT_TIMESTAMP WHERE driver_id = ? AND commission_fee > 0;`,
         args: [canonicalDriverId],
+      });
+
+      await dispatchUserNotification(db, {
+        recipientRole: 'driver',
+        recipientId: canonicalDriverId,
+        recipientEmail: driverRow.email ? String(driverRow.email) : null,
+        recipientPhone: driverRow.phone ? String(driverRow.phone) : null,
+        title: 'Commission Settled • Ready for Rides',
+        body: 'Admin verified your 10% platform commission payment. Your hold is cleared!',
+        type: 'commission_settled',
+        link: '/driver/dashboard',
       });
 
       return res.status(200).json({
@@ -158,6 +183,17 @@ export default async function handler(req: any, res: any) {
         status = 'Verified'
       WHERE driver_id = ?;`,
       args: [canonicalDriverId]
+    });
+
+    await dispatchUserNotification(db, {
+      recipientRole: 'driver',
+      recipientId: canonicalDriverId,
+      recipientEmail: driverRow.email ? String(driverRow.email) : null,
+      recipientPhone: driverRow.phone ? String(driverRow.phone) : null,
+      title: 'Driver Account Approved!',
+      body: `Welcome aboard, ${driverName}! Open the Driver Dashboard to go online and start receiving ride requests.`,
+      type: 'driver_approved',
+      link: '/driver/dashboard',
     });
 
     return res.status(200).json({

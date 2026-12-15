@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { Header } from './components/common/Header';
 import { BottomNav } from './components/common/BottomNav';
 import { UserLocation } from './types';
@@ -44,13 +44,53 @@ import { useAuth } from './context/AuthContext';
 import { authService } from './services/auth';
 import { customerService } from './services/customer';
 import { nativeAuth } from './services/nativeAuth';
+import { notificationsService } from './services/notifications';
 
 const FirebaseAdminSync: React.FC = () => {
+  const navigate = useNavigate();
   const { user, isLoaded, isSignedIn, getToken } = useAuth();
 
   useEffect(() => {
+    const cleanup = nativeAuth.initDeepLinkListener((url) => {
+      try {
+        const parsed = new URL(url);
+        if (parsed.pathname && parsed.pathname !== '/') {
+          navigate(parsed.pathname + parsed.search);
+        }
+      } catch {}
+    });
+    return () => cleanup();
+  }, [navigate]);
+
+  useEffect(() => {
+    const driverId = localStorage.getItem('localdrivers_driver_id') || '';
+    const driverPhone = localStorage.getItem('localdrivers_driver_phone') || '';
+    const storedPhone = localStorage.getItem('localdrivers_verified_customer_phone') || '';
+    const email = isSignedIn && user?.email ? user.email.toLowerCase() : '';
+
+    // Prompt once or sync FCM token when user signs in (Customer / Driver / Admin)
+    if (isLoaded && (isSignedIn || driverId || storedPhone)) {
+      const role = email === 'localdrivers.in@gmail.com' ? 'admin' : driverId ? 'driver' : 'customer';
+      const alreadyPrompted = localStorage.getItem('localdrivers_push_prompted') === '1';
+      if (!alreadyPrompted) {
+        localStorage.setItem('localdrivers_push_prompted', '1');
+        notificationsService.registerPushNotificationsAsync({
+          role,
+          userId: driverId || user?.uid || '',
+          email,
+          phone: driverPhone || storedPhone,
+        }).catch(() => {});
+      } else {
+        notificationsService.syncExistingTokenAsync({
+          role,
+          userId: driverId || user?.uid || '',
+          email,
+          phone: driverPhone || storedPhone,
+        }).catch(() => {});
+      }
+    }
+
     if (!isLoaded || !isSignedIn || !user) return;
-    const email = user.email?.toLowerCase();
     if (!email) return;
 
     if (email === 'localdrivers.in@gmail.com') {
@@ -62,7 +102,6 @@ const FirebaseAdminSync: React.FC = () => {
     }
 
     // Automatically sync customer profile to backend on Google login
-    const storedPhone = localStorage.getItem('localdrivers_verified_customer_phone') || '';
     customerService.syncCustomerProfileAsync({
       email,
       name: user.fullName || user.firstName || 'Customer',
@@ -78,11 +117,6 @@ const FirebaseAdminSync: React.FC = () => {
 export const App: React.FC = () => {
   const [userLocation, setUserLocation] = useState<UserLocation>(() => locationService.getStoredLocation());
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
-
-  useEffect(() => {
-    const cleanup = nativeAuth.initDeepLinkListener();
-    return () => cleanup();
-  }, []);
 
   const handleOpenLocationModal = () => {
     setIsLocationModalOpen(true);

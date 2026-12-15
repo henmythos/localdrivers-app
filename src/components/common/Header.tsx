@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { Bell, Menu, X, Shield, User, MapPin, ChevronDown, HelpCircle, Briefcase, Car, Phone } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Bell, Menu, X, Shield, User, MapPin, ChevronDown, HelpCircle, Briefcase, Car, Phone, CheckCheck, BellRing } from 'lucide-react';
 import { UserLocation } from '../../types';
 import { ReportDriverModal } from './ReportDriverModal';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useAuth } from '../../context/AuthContext';
+import { authService } from '../../services/auth';
+import { notificationsService, AppNotificationItem } from '../../services/notifications';
 
 interface HeaderProps {
   userLocation: UserLocation;
@@ -13,16 +15,76 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation }) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const path = location.pathname;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationsList, setNotificationsList] = useState<AppNotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [isEnablingPush, setIsEnablingPush] = useState(false);
 
-  useBodyScrollLock(mobileMenuOpen, () => setMobileMenuOpen(false));
+  useBodyScrollLock(mobileMenuOpen || notificationsOpen, () => {
+    setMobileMenuOpen(false);
+    setNotificationsOpen(false);
+  });
 
   const isDriver = path.startsWith('/driver');
   const isAdmin = path.startsWith('/admin');
   const { user, isSignedIn } = useAuth();
   const isFirebaseAdmin = user?.email?.toLowerCase() === 'localdrivers.in@gmail.com';
+
+  const getNotificationIdentity = () => {
+    const authState = authService.getAuthState();
+    const email = user?.email?.toLowerCase() || '';
+    const storedPhone = localStorage.getItem('localdrivers_verified_customer_phone') || '';
+    const driverPhone = authState.driver?.phone || localStorage.getItem('localdrivers_driver_phone') || '';
+    const driverId = authState.driver?.id || localStorage.getItem('localdrivers_driver_id') || '';
+    return {
+      role: (isFirebaseAdmin || authState.isAdminAuthenticated ? 'admin' : driverId ? 'driver' : 'customer') as 'customer' | 'driver' | 'admin',
+      userId: driverId || user?.uid || '',
+      email,
+      phone: isDriver ? driverPhone : (storedPhone || driverPhone),
+    };
+  };
+
+  const loadNotifications = async () => {
+    try {
+      const id = getNotificationIdentity();
+      const [perm, data] = await Promise.all([
+        notificationsService.getPermissionStatusAsync(),
+        notificationsService.fetchNotificationsAsync(id),
+      ]);
+      setPushEnabled(perm);
+      setNotificationsList(data.notifications);
+      setUnreadCount(data.unreadCount);
+    } catch {}
+  };
+
+  useEffect(() => {
+    loadNotifications();
+    const timer = setInterval(loadNotifications, 15000);
+    return () => clearInterval(timer);
+  }, [isSignedIn, user, path]);
+
+  const handleEnablePush = async () => {
+    setIsEnablingPush(true);
+    try {
+      const id = getNotificationIdentity();
+      const res = await notificationsService.registerPushNotificationsAsync(id);
+      setPushEnabled(res.granted);
+    } finally {
+      setIsEnablingPush(false);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    const id = getNotificationIdentity();
+    await notificationsService.markReadAsync(id);
+    setUnreadCount(0);
+    setNotificationsList(prev => prev.map(n => ({ ...n, isRead: true })));
+  };
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
@@ -177,14 +239,132 @@ export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation 
           )}
 
           {/* Notification Bell */}
-          <button
-            onClick={() => {}}
-            className="p-2 text-slate-600 hover:text-slate-900 rounded-full hover:bg-slate-100 transition-colors relative"
-            title="Notifications"
-          >
-            <Bell className="w-5 h-5" />
-            <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-brand-600 ring-2 ring-white" />
-          </button>
+          <div className="relative">
+            <button
+              onClick={() => {
+                const next = !notificationsOpen;
+                setNotificationsOpen(next);
+                if (next) loadNotifications();
+              }}
+              className="p-2 text-slate-600 hover:text-slate-900 rounded-full hover:bg-slate-100 transition-colors relative cursor-pointer"
+              title="Notifications"
+              aria-label="Notifications"
+            >
+              <Bell className="w-5 h-5" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-brand-600 text-white text-[10px] font-black flex items-center justify-center ring-2 ring-white">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+              {unreadCount === 0 && !pushEnabled && (
+                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white" />
+              )}
+            </button>
+
+            {notificationsOpen && (
+              <>
+                <div
+                  onClick={() => setNotificationsOpen(false)}
+                  className="fixed inset-0 z-40"
+                />
+                <div className="fixed sm:absolute right-3 sm:right-0 left-3 sm:left-auto top-16 sm:top-12 sm:w-96 z-50 bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in duration-150">
+                  <div className="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Bell className="w-4 h-4 text-brand-400" />
+                      <h3 className="font-extrabold text-sm">Notifications</h3>
+                      {unreadCount > 0 && (
+                        <span className="text-[10px] font-black bg-brand-600 px-2 py-0.5 rounded-full">
+                          {unreadCount} new
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {unreadCount > 0 && (
+                        <button
+                          onClick={handleMarkAllRead}
+                          className="text-[11px] font-bold text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          <span>Mark read</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setNotificationsOpen(false)}
+                        className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {!pushEnabled && (
+                    <div className="p-3 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <BellRing className="w-4 h-4 text-amber-700 shrink-0" />
+                        <p className="text-[11px] font-bold text-amber-950 truncate">
+                          Turn on instant ride & OTP push alerts
+                        </p>
+                      </div>
+                      <button
+                        onClick={handleEnablePush}
+                        disabled={isEnablingPush}
+                        className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-extrabold rounded-xl shrink-0 cursor-pointer disabled:opacity-60"
+                      >
+                        {isEnablingPush ? 'Enabling...' : 'Enable'}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {notificationsList.length > 0 ? (
+                      notificationsList.map((n) => (
+                        <button
+                          key={n.id}
+                          onClick={async () => {
+                            if (!n.isRead) {
+                              notificationsService.markReadAsync({ notificationId: n.id }).catch(() => {});
+                              setNotificationsList(prev => prev.map(item => item.id === n.id ? { ...item, isRead: true } : item));
+                              setUnreadCount(c => Math.max(0, c - 1));
+                            }
+                            setNotificationsOpen(false);
+                            if (n.link) {
+                              navigate(n.link);
+                            }
+                          }}
+                          className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer ${
+                            !n.isRead ? 'bg-brand-50/50' : 'bg-white'
+                          }`}
+                        >
+                          <span
+                            className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
+                              !n.isRead ? 'bg-brand-600' : 'bg-slate-300'
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-extrabold text-slate-900">{n.title}</p>
+                            <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">{n.body}</p>
+                            {n.createdAt && (
+                              <span className="text-[10px] text-slate-400 mt-1 block">
+                                {new Date(n.createdAt.replace(' ', 'T') + (n.createdAt.endsWith('Z') ? '' : 'Z')).toLocaleString()}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      ))
+                    ) : (
+                      <div className="p-8 text-center">
+                        <Bell className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                        <p className="text-xs font-bold text-slate-700">No notifications yet</p>
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          Booking confirmations, driver acceptance, OTP alerts, and ride updates will appear here.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
 
           {/* Hamburger Menu Toggle (Mobile) */}
           <button

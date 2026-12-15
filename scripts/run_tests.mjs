@@ -1942,7 +1942,93 @@ async function main() {
     console.log(`[PASS] 60. Full E2E Ride Workflow: Book with Google Maps link -> Accept -> Pickup OTP Start -> End PIN Complete -> Cash Hold hides driver from public discovery.`);
     passed++;
 
+    // 61. Push Notification Device Token Registration (/api/customers/notifications)
+    const testFcmToken = `fcm-test-token-${runId}`;
+    const regTokenRes = createMockRes();
+    await customersUnified({
+      method: 'POST',
+      url: '/api/customers/notifications',
+      query: { action: 'notifications' },
+      headers: { 'content-type': 'application/json' },
+      body: {
+        action: 'register_token',
+        token: testFcmToken,
+        role: 'customer',
+        userId: `uid-${runId}`,
+        email: freshCustEmail,
+        phone: freshCustPhone,
+        platform: 'android'
+      }
+    }, regTokenRes);
+    if (regTokenRes.statusCode !== 200 || !regTokenRes.body?.success) {
+      throw new Error(`FCM device token registration failed: ${JSON.stringify(regTokenRes.body)}`);
+    }
+
+    const tokenCheck = await db.execute({ sql: `SELECT * FROM device_tokens WHERE token = ?;`, args: [testFcmToken] });
+    if (tokenCheck.rows.length === 0 || String(tokenCheck.rows[0].email) !== freshCustEmail) {
+      throw new Error(`Device token not persisted correctly: ${JSON.stringify(tokenCheck.rows)}`);
+    }
+
+    console.log(`[PASS] 61. Push Token Registration: Registered & persisted Android FCM token for ${freshCustEmail}.`);
+    passed++;
+
+    // 62. Real-time Ride Notifications Delivery & Mark Read (/api/customers/notifications)
+    const drvNtfRes = createMockRes();
+    await customersUnified({
+      method: 'GET',
+      url: `/api/customers/notifications?userId=${encodeURIComponent(otpDriverId)}`,
+      query: { action: 'notifications', userId: otpDriverId }
+    }, drvNtfRes);
+    const hasBookingRequestAlert = (drvNtfRes.body?.notifications || []).some(n => n.type === 'booking_request');
+    if (drvNtfRes.statusCode !== 200 || !hasBookingRequestAlert) {
+      throw new Error(`Driver notification missing booking_request: ${JSON.stringify(drvNtfRes.body)}`);
+    }
+
+    const custNtfRes = createMockRes();
+    await customersUnified({
+      method: 'GET',
+      url: `/api/customers/notifications?email=${encodeURIComponent(freshCustEmail)}`,
+      query: { action: 'notifications', email: freshCustEmail }
+    }, custNtfRes);
+    const custTypes = (custNtfRes.body?.notifications || []).map(n => n.type);
+    if (
+      custNtfRes.statusCode !== 200 ||
+      !custTypes.includes('booking_accepted') ||
+      !custTypes.includes('trip_started') ||
+      !custTypes.includes('trip_completed') ||
+      custNtfRes.body.unreadCount < 3
+    ) {
+      throw new Error(`Customer ride notifications incomplete: ${JSON.stringify(custNtfRes.body)}`);
+    }
+
+    const markReadRes = createMockRes();
+    await customersUnified({
+      method: 'POST',
+      url: '/api/customers/notifications',
+      query: { action: 'notifications' },
+      headers: { 'content-type': 'application/json' },
+      body: { action: 'mark_read', email: freshCustEmail }
+    }, markReadRes);
+    if (markReadRes.statusCode !== 200 || !markReadRes.body?.success) {
+      throw new Error(`Mark notifications read failed: ${JSON.stringify(markReadRes.body)}`);
+    }
+
+    const afterReadRes = createMockRes();
+    await customersUnified({
+      method: 'GET',
+      url: `/api/customers/notifications?email=${encodeURIComponent(freshCustEmail)}`,
+      query: { action: 'notifications', email: freshCustEmail }
+    }, afterReadRes);
+    if (afterReadRes.body?.unreadCount !== 0) {
+      throw new Error(`Expected unreadCount 0 after mark_read, got ${afterReadRes.body?.unreadCount}`);
+    }
+
+    console.log(`[PASS] 62. Ride Notifications & Mark Read: Verified driver booking alert, customer accept/start/complete alerts, and unread counter reset.`);
+    passed++;
+
     // Clean up test records
+    await db.execute({ sql: `DELETE FROM device_tokens WHERE token = ?;`, args: [testFcmToken] });
+    await db.execute({ sql: `DELETE FROM notifications WHERE recipient_id = ? OR recipient_email = ? OR recipient_email = ?;`, args: [otpDriverId, testCustEmail, freshCustEmail] });
     await db.execute({ sql: `DELETE FROM bookings WHERE driver_id = ? OR customer_email = ? OR customer_email = ?;`, args: [otpDriverId, testCustEmail, freshCustEmail] });
     await db.execute({ sql: `DELETE FROM customers WHERE email = ? OR email = ?;`, args: [testCustEmail, freshCustEmail] });
     await db.execute({ sql: `DELETE FROM drivers WHERE id = ?;`, args: [otpDriverId] });
@@ -1956,7 +2042,7 @@ async function main() {
     if (fs.existsSync('scratch')) {
       fs.rmSync('scratch', { recursive: true, force: true });
     }
-  } catch {}
+  } catch { }
 
   console.log('\n====================================================');
   console.log(`AUDIT RESULTS: ${passed} PASSED, ${failed} FAILED.`);

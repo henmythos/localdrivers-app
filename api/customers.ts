@@ -1,5 +1,6 @@
 import customerProfileHandler from './_lib/handlers/customers/profile.js';
 import customerSyncHandler from './_lib/handlers/customers/sync.js';
+import customerNotificationsHandler from './_lib/handlers/customers/notifications.js';
 
 function extractAction(req: any): string {
   if (req.query?.action) {
@@ -35,6 +36,8 @@ export default async function handler(req: any, res: any) {
       return customerProfileHandler(req, res);
     case 'sync':
       return customerSyncHandler(req, res);
+    case 'notifications':
+      return customerNotificationsHandler(req, res);
     default:
       return res.status(404).json({ error: `Customer endpoint not found: ${action || '(root)'}` });
   }

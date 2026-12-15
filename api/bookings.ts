@@ -1,5 +1,6 @@
 import { initDb } from './_lib/db.js';
 import { verifyAdminAuth } from './_lib/auth.js';
+import { dispatchUserNotification } from './_lib/notifications.js';
 
 // Normalize SQLite 'YYYY-MM-DD HH:MM:SS' (UTC without Z) into valid ISO-8601 UTC string
 function toIsoUtc(ts: any): string {
@@ -221,6 +222,17 @@ export default async function handler(req: any, res: any) {
           args: [bookingId, bkgDriverId],
         });
 
+        await dispatchUserNotification(db, {
+          recipientRole: 'customer',
+          recipientEmail: booking.customer_email ? String(booking.customer_email) : null,
+          recipientPhone: booking.customer_phone ? String(booking.customer_phone) : null,
+          title: 'Your Ride Has Started',
+          body: `${booking.driver_name || 'Your driver'} verified your OTP and started the trip timer. End PIN: ${booking.end_otp || 'Check app'}.`,
+          type: 'trip_started',
+          bookingId,
+          link: `/bookings/${bookingId}`,
+        });
+
         return res.status(200).json({
           success: true,
           bookingId,
@@ -374,6 +386,17 @@ export default async function handler(req: any, res: any) {
           args: [nextWorkStatus, nextActiveBookingId, commissionFee, bkgDriverId],
         });
 
+        await dispatchUserNotification(db, {
+          recipientRole: 'customer',
+          recipientEmail: booking.customer_email ? String(booking.customer_email) : null,
+          recipientPhone: booking.customer_phone ? String(booking.customer_phone) : null,
+          title: `Trip Completed • ₹${finalFare}`,
+          body: `Your trip with ${booking.driver_name || 'your driver'} is complete. Final fare: ₹${finalFare}.`,
+          type: 'trip_completed',
+          bookingId,
+          link: `/bookings/${bookingId}`,
+        });
+
         return res.status(200).json({
           success: true,
           bookingId,
@@ -446,6 +469,17 @@ export default async function handler(req: any, res: any) {
         await db.execute({
           sql: `UPDATE drivers SET current_work_status = 'assigned', active_booking_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
           args: [bookingId, bkgDriverId],
+        });
+
+        await dispatchUserNotification(db, {
+          recipientRole: 'customer',
+          recipientEmail: booking.customer_email ? String(booking.customer_email) : null,
+          recipientPhone: booking.customer_phone ? String(booking.customer_phone) : null,
+          title: 'Driver Accepted Your Ride!',
+          body: `${booking.driver_name} (#${booking.driver_code || ''}) accepted your booking and is heading to your pickup point.`,
+          type: 'booking_accepted',
+          bookingId,
+          link: `/bookings/${bookingId}`,
         });
 
         return res.status(200).json({
@@ -565,6 +599,27 @@ export default async function handler(req: any, res: any) {
             args: [bookingId, nextDrvId],
           });
 
+          await dispatchUserNotification(db, {
+            recipientRole: 'driver',
+            recipientId: nextDrvId,
+            recipientPhone: String(nextDrv.phone || ''),
+            title: `New Ride Request • ₹${booking.estimated_fare || 299}`,
+            body: `Pickup: ${booking.pickup_location}. Tap to accept before timeout.`,
+            type: 'booking_request',
+            bookingId,
+            link: '/driver/dashboard',
+          });
+          await dispatchUserNotification(db, {
+            recipientRole: 'customer',
+            recipientEmail: booking.customer_email ? String(booking.customer_email) : null,
+            recipientPhone: booking.customer_phone ? String(booking.customer_phone) : null,
+            title: 'Ride Reassigned to Nearby Driver',
+            body: `${nextDrv.name} (#${nextDrv.driver_code || ''}) has been assigned to your booking.`,
+            type: 'booking_reassigned',
+            bookingId,
+            link: `/bookings/${bookingId}`,
+          });
+
           return res.status(200).json({
             success: true,
             reassigned: true,
@@ -649,6 +704,30 @@ export default async function handler(req: any, res: any) {
           await db.execute({
             sql: `UPDATE drivers SET current_work_status = ?, active_booking_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
             args: [targetStatus, bkgDriverId],
+          });
+        }
+
+        if (whoCancelled === 'customer') {
+          await dispatchUserNotification(db, {
+            recipientRole: 'driver',
+            recipientId: bkgDriverId,
+            recipientPhone: booking.driver_phone ? String(booking.driver_phone) : null,
+            title: 'Booking Cancelled by Customer',
+            body: `Booking ${bookingId} was cancelled (${cleanReason}).`,
+            type: 'booking_cancelled',
+            bookingId,
+            link: '/driver/dashboard',
+          });
+        } else {
+          await dispatchUserNotification(db, {
+            recipientRole: 'customer',
+            recipientEmail: booking.customer_email ? String(booking.customer_email) : null,
+            recipientPhone: booking.customer_phone ? String(booking.customer_phone) : null,
+            title: 'Booking Cancelled',
+            body: `Booking ${bookingId} was cancelled (${cleanReason}).`,
+            type: 'booking_cancelled',
+            bookingId,
+            link: `/bookings/${bookingId}`,
           });
         }
 
@@ -897,6 +976,19 @@ export default async function handler(req: any, res: any) {
         }
         throw insertErr;
       }
+
+      // Dispatch push + in-app notification to the assigned Driver
+      await dispatchUserNotification(db, {
+        recipientRole: 'driver',
+        recipientId: canonicalDriverId,
+        recipientEmail: driverRow.email ? String(driverRow.email) : null,
+        recipientPhone: String(driverRow.phone || ''),
+        title: `New Ride Request • ₹${Number(estimatedFare) || 299}`,
+        body: `${customerName || 'Customer'} requested ${serviceTitle || 'City Driver'} from ${pickupLocation}.`,
+        type: 'booking_request',
+        bookingId,
+        link: '/driver/dashboard',
+      });
 
       const newBooking = {
         ...(otherDetails || {}),

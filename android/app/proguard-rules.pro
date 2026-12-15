@@ -2,6 +2,8 @@
 -keep class com.getcapacitor.** { *; }
 -keep class * extends com.getcapacitor.Plugin { *; }
 -keep class in.localdrivers.app.NativeGoogleAuthPlugin { *; }
+-keep class in.localdrivers.app.NativeNotificationsPlugin { *; }
+-keep class in.localdrivers.app.LocalDriversMessagingService { *; }
 -keepclassmembers class * {
     @com.getcapacitor.PluginMethod public *;
     @com.getcapacitor.annotation.ActivityCallback *;
