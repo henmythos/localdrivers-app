@@ -25,6 +25,11 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (file('release-upload-key.jks').exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
         release {
             signingConfig signingConfigs.release
             minifyEnabled true

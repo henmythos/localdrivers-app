@@ -111,12 +111,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!nativeRes?.idToken) {
           throw new Error('Google sign-in did not return an ID token.');
         }
-        const credential = GoogleAuthProvider.credential(nativeRes.idToken);
-        const result = await signInWithCredential(auth, credential);
-        const formatted = formatFirebaseUser(result.user);
-        setRawUser(result.user);
-        setUser(formatted);
-        return formatted;
+        try {
+          const credential = GoogleAuthProvider.credential(nativeRes.idToken);
+          const result = await signInWithCredential(auth, credential);
+          const formatted = formatFirebaseUser(result.user);
+          setRawUser(result.user);
+          setUser(formatted);
+          return formatted;
+        } catch (fbErr: any) {
+          const fbCode = fbErr?.code || 'auth/firebase-credential-failed';
+          const fbMsg = fbErr?.message || 'Firebase could not verify your Google account token.';
+          throw new Error(`Firebase Google sign-in error (${fbCode}): ${fbMsg}`);
+        }
       }
 
       // On Web browsers, signInWithPopup directly inside the user click preserves activation state
@@ -128,16 +134,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err: any) {
       console.warn('[FirebaseAuth] Google sign-in error:', err);
       const msg = String(err?.message || '').toLowerCase();
+      const isNative = Capacitor.isNativePlatform();
       if (
         err?.code === 'CANCELLED' ||
-        err?.code === 'auth/popup-closed-by-user' ||
-        err?.code === 'auth/cancelled-popup-request' ||
-        msg.includes('cancelled') ||
-        msg.includes('canceled')
+        (!isNative && (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request')) ||
+        (err?.code === undefined && (msg === 'cancelled' || msg === 'canceled'))
       ) {
         return null;
       }
-      if (!Capacitor.isNativePlatform() && err?.code === 'auth/popup-blocked') {
+      if (!isNative && err?.code === 'auth/popup-blocked') {
         await signInWithRedirect(auth, googleProvider);
         return null;
       }
@@ -166,9 +171,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const getToken = async (): Promise<string | null> => {
-    if (!rawUser) return null;
+    const activeUser = rawUser || auth.currentUser;
+    if (!activeUser) return null;
     try {
-      return await rawUser.getIdToken();
+      return await activeUser.getIdToken();
     } catch (err) {
       console.error('[FirebaseAuth] Error getting ID token:', err);
       return null;

@@ -249,6 +249,10 @@ export const BottomNav: React.FC = () => {
                   label="Sign In with Google"
                   redirectUrl="/customer/profile"
                   mode="auto"
+                  onSuccess={() => {
+                    setAccountSheetOpen(false);
+                    navigate('/customer/profile');
+                  }}
                   className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 />
               </div>

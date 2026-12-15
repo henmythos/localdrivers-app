@@ -40,7 +40,14 @@ export const DriverLoginPage: React.FC = () => {
       setStatusMessage(null);
       try {
         const token = await getToken();
-        if (!token || !isMounted) return;
+        if (!isMounted) return;
+        if (!token) {
+          setStatusMessage({
+            type: 'error',
+            text: 'Could not read your Firebase session token after Google sign-in. Please tap "Switch Google Account" and try again.',
+          });
+          return;
+        }
 
         const res = await authService.loginDriverWithFirebase(token);
         if (!isMounted) return;
@@ -258,8 +265,18 @@ export const DriverLoginPage: React.FC = () => {
         )}
 
         {statusMessage && statusMessage.type === 'error' && (
-          <div className="p-3.5 bg-red-50 text-red-700 text-xs font-bold rounded-xl border border-red-200 animate-in fade-in">
-            {statusMessage.text}
+          <div className="p-3.5 bg-red-50 text-red-700 text-xs font-bold rounded-xl border border-red-200 animate-in fade-in space-y-2">
+            <p>{statusMessage.text}</p>
+            {isSignedIn && (
+              <button
+                type="button"
+                onClick={() => signOut()}
+                className="w-full py-2 bg-white hover:bg-slate-50 border border-red-200 text-slate-700 font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Switch Google Account
+              </button>
+            )}
           </div>
         )}
 
