@@ -9,7 +9,7 @@ import { Driver, UserLocation, ServiceCategory, TripStop } from '../types';
 import { driversService } from '../services/drivers';
 import { dbService } from '../services/database';
 import { gpsService } from '../services/gps';
-import { locationService } from '../services/location';
+import { locationService, buildGoogleMapsLocationUrl } from '../services/location';
 import { faresService, PlatformFares } from '../services/fares';
 import { DriverCard } from '../components/driver/DriverCard';
 import { BookingModal } from '../components/booking/BookingModal';
@@ -472,7 +472,7 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
           {/* Locations & Timing Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             
-            {/* Pickup Location with 1-Tap GPS Button */}
+              {/* Pickup Location with 1-Tap Live GPS Capture & Auto Google Maps Link */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-bold text-slate-700">
@@ -482,23 +482,33 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
                   type="button"
                   onClick={handleUseGps}
                   disabled={isGpsLoading}
-                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-black transition-colors cursor-pointer"
-                  title="Detect GPS Location"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black transition-colors cursor-pointer shadow-xs"
+                  title="Capture Current GPS Location & Generate Google Maps Pickup Link"
                 >
-                  <Navigation className={`w-3 h-3 text-emerald-600 ${isGpsLoading ? 'animate-spin' : ''}`} />
-                  <span>{isGpsLoading ? 'Locating...' : 'Fetch GPS'}</span>
+                  <Navigation className={`w-3 h-3 ${isGpsLoading ? 'animate-spin' : ''}`} />
+                  <span>{isGpsLoading ? 'Capturing GPS...' : 'Capture Live Location'}</span>
                 </button>
               </div>
 
               {gpsSuccessMessage && (
-                <div className="p-1.5 bg-emerald-50 rounded-xl text-[10px] font-extrabold text-emerald-800 border border-emerald-200 flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                  <span>{gpsSuccessMessage}</span>
+                <div className="p-2 bg-emerald-50 rounded-xl text-[10px] font-extrabold text-emerald-800 border border-emerald-200 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>{gpsSuccessMessage} — Google Maps Link Ready</span>
+                  </span>
+                  <a
+                    href={buildGoogleMapsLocationUrl(pickupCoords.latitude, pickupCoords.longitude, pickupLocation)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline text-emerald-900 shrink-0"
+                  >
+                    Preview ↗
+                  </a>
                 </div>
               )}
 
               <LocationSearchInput
-                label="Pickup Address"
+                label="Pickup Address or Paste Google Maps Link"
                 value={pickupLocation}
                 onChange={setPickupLocation}
                 onSelectLocation={point => {
@@ -509,8 +519,18 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
                 isGpsLoading={isGpsLoading}
                 dotColor="emerald"
                 showQuickPicks={false}
-                placeholder="Search pickup area, street, landmark..."
+                placeholder="Capture GPS, search area, or paste Google Maps link..."
               />
+
+              <a
+                href={buildGoogleMapsLocationUrl(pickupCoords.latitude, pickupCoords.longitude, pickupLocation)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-brand-700 hover:underline pt-0.5"
+              >
+                <MapPin className="w-3 h-3 text-emerald-600" />
+                <span>Generated Google Maps Pickup Link ↗</span>
+              </a>
 
               {/* Time Selector */}
               {tripType === 'city' ? (

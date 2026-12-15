@@ -90,6 +90,83 @@ export const HYDERABAD_POPULAR_AREAS: { name: string; area: string; address: str
   },
 ];
 
+/**
+ * Generates an official Google Maps pin/search URL from GPS coordinates or address text.
+ */
+export function buildGoogleMapsLocationUrl(
+  lat?: number,
+  lng?: number,
+  fallbackAddress?: string
+): string {
+  if (typeof lat === 'number' && typeof lng === 'number' && lat !== 0 && lng !== 0 && !isNaN(lat) && !isNaN(lng)) {
+    return `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}`;
+  }
+  const query = encodeURIComponent(fallbackAddress?.trim() || 'Hyderabad, Telangana');
+  return `https://www.google.com/maps/search/?api=1&query=${query}`;
+}
+
+/**
+ * Generates a one-tap Google Maps turn-by-turn driving navigation URL to a destination (e.g. customer pickup).
+ */
+export function buildGoogleMapsDirectionsUrl(
+  destLat?: number,
+  destLng?: number,
+  destAddress?: string,
+  originLat?: number,
+  originLng?: number,
+  waypoints?: Array<{ latitude: number; longitude: number; address?: string }>
+): string {
+  const dest =
+    typeof destLat === 'number' && typeof destLng === 'number' && destLat !== 0 && destLng !== 0 && !isNaN(destLat) && !isNaN(destLng)
+      ? `${destLat.toFixed(6)},${destLng.toFixed(6)}`
+      : encodeURIComponent(destAddress?.trim() || 'Hyderabad, Telangana');
+
+  const params = new URLSearchParams();
+  params.set('api', '1');
+  if (typeof originLat === 'number' && typeof originLng === 'number' && originLat !== 0 && originLng !== 0 && !isNaN(originLat) && !isNaN(originLng)) {
+    params.set('origin', `${originLat.toFixed(6)},${originLng.toFixed(6)}`);
+  }
+  params.set('destination', dest);
+  if (waypoints && waypoints.length > 0) {
+    const valid = waypoints
+      .map(w => (w.latitude && w.longitude ? `${w.latitude.toFixed(6)},${w.longitude.toFixed(6)}` : w.address))
+      .filter(Boolean);
+    if (valid.length > 0) {
+      params.set('waypoints', valid.join('|'));
+    }
+  }
+  params.set('travelmode', 'driving');
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+/**
+ * Extracts coordinates if the user pastes a Google Maps URL or coordinate string.
+ */
+export function parseGoogleMapsUrlOrCoords(input: string): { latitude: number; longitude: number } | null {
+  const clean = (input || '').trim();
+  if (!clean) return null;
+
+  // Match @lat,lng or q=lat,lng or query=lat,lng or !3dlat!4dlng or plain "lat, lng"
+  const patterns = [
+    /@(-?\d+\.\d+),(-?\d+\.\d+)/,
+    /[?&](?:q|query|destination|ll)=(-?\d+\.\d+),(-?\d+\.\d+)/,
+    /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
+    /^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/,
+  ];
+
+  for (const regex of patterns) {
+    const match = clean.match(regex);
+    if (match) {
+      const lat = parseFloat(match[1]);
+      const lng = parseFloat(match[2]);
+      if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        return { latitude: Number(lat.toFixed(6)), longitude: Number(lng.toFixed(6)) };
+      }
+    }
+  }
+  return null;
+}
+
 export const locationService = {
   // Get initial location from localStorage or fallback
   getStoredLocation(): UserLocation {
@@ -116,51 +193,8 @@ export const locationService = {
     }
   },
 
-  // Reverse geocode latitude and longitude to real street address
+  // Resolve GPS latitude/longitude to closest Hyderabad locality & street-friendly label (zero OpenStreetMap calls)
   async reverseGeocode(lat: number, lng: number): Promise<UserLocation> {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
-
-      const response = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
-        {
-          headers: {
-            'Accept-Language': 'en',
-          },
-          signal: controller.signal,
-        }
-      );
-      clearTimeout(timeoutId);
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data && data.address) {
-          const addr = data.address;
-          const road = addr.road || addr.pedestrian || addr.suburb || addr.neighbourhood || '';
-          const neighborhood = addr.suburb || addr.neighbourhood || addr.residential || addr.city_district || 'Hyderabad Area';
-          const city = addr.city || addr.town || addr.county || 'Hyderabad';
-          
-          let fullAddress = data.display_name;
-          if (road && neighborhood) {
-            fullAddress = `${road}, ${neighborhood}, ${city}`;
-          }
-
-          return {
-            latitude: lat,
-            longitude: lng,
-            address: fullAddress,
-            area: neighborhood,
-            city: city,
-            isFallback: false,
-          };
-        }
-      }
-    } catch (err) {
-      console.warn('Reverse geocoding network call failed or timed out:', err);
-    }
-
-    // Fallback: match nearest known Hyderabad area if within ~15km instead of raw coordinates
     let nearestArea = HYDERABAD_POPULAR_AREAS[0];
     let minSqDist = Infinity;
     for (const item of HYDERABAD_POPULAR_AREAS) {
@@ -173,11 +207,11 @@ export const locationService = {
       }
     }
 
-    if (minSqDist <= 0.025) {
+    if (minSqDist <= 0.04) {
       return {
         latitude: lat,
         longitude: lng,
-        address: `Near ${nearestArea.name}, Hyderabad`,
+        address: `Near ${nearestArea.name}, Hyderabad (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
         area: nearestArea.area,
         city: 'Hyderabad',
         isFallback: false,
@@ -187,10 +221,10 @@ export const locationService = {
     return {
       latitude: lat,
       longitude: lng,
-      address: `GPS Location (${lat.toFixed(4)}°, ${lng.toFixed(4)}°)`,
+      address: `Captured GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
       area: 'Hyderabad Near You',
       city: 'Hyderabad',
       isFallback: false,
     };
-  }
+  },
 };

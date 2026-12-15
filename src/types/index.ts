@@ -185,8 +185,9 @@ export interface Booking {
   assignedAt?: string;
   attemptedDriverIds?: string[];
 
-  // Route & OpenStreetMap Coordinates
+  // Google Maps Route & Captured GPS Coordinates
   pickupCoords?: { latitude: number; longitude: number };
+  pickupMapUrl?: string;
   destinationCoords?: { latitude: number; longitude: number };
   intermediateStops?: TripStop[];
   stops?: TripStop[]; // alias
@@ -195,7 +196,7 @@ export interface Booking {
   estimatedDistanceKm?: number; // one-way or planned total
   estimatedReturnDistanceKm?: number;
   estimatedDurationMinutes?: number;
-  routePolyline?: [number, number][]; // [lat, lng] array for Leaflet
+  routePolyline?: [number, number][]; // [lat, lng] array
   outboundPolyline?: [number, number][];
   returnPolyline?: [number, number][];
 

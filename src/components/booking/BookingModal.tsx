@@ -13,7 +13,7 @@ import { RouteMap } from '../map/RouteMap';
 import { routingService, RouteResult, HYDERABAD_LANDMARKS } from '../../services/routing';
 import { gpsService } from '../../services/gps';
 import { billingService } from '../../services/billing';
-import { locationService } from '../../services/location';
+import { locationService, buildGoogleMapsLocationUrl } from '../../services/location';
 import { LocationSearchInput } from './LocationSearchInput';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useAuth } from '../../context/AuthContext';
@@ -132,11 +132,16 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     faresService.getLiveFaresAsync().then(() => setLiveFaresVersion(v => v + 1)).catch(() => {});
   }, []);
 
-  // Map Interaction State
-  const [activePinSelection, setActivePinSelection] = useState<'pickup' | 'destination' | 'none' | string>('none');
+  // Map Interaction State & Generated Google Maps Pickup Link
   const [routeResult, setRouteResult] = useState<RouteResult | null>(null);
-  const [isCalculatingRoute, setIsCalculatingRoute] = useState(false);
+  const [, setIsCalculatingRoute] = useState(false);
   const [isGpsLocating, setIsGpsLocating] = useState(false);
+
+  const generatedPickupMapUrl = buildGoogleMapsLocationUrl(
+    pickupCoords?.latitude,
+    pickupCoords?.longitude,
+    pickupLocation
+  );
 
   // Date, Time & Vehicle
   const todayStr = new Date().toISOString().split('T')[0];
@@ -246,53 +251,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     }
   };
 
-  // Handle Map Pin Dropping
-  const handleMapLocationSelect = async (
-    type: string,
-    coords: { latitude: number; longitude: number }
-  ) => {
-    let readable = `Map Location (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)})`;
-    let resolvedArea = 'Hyderabad';
-    try {
-      const resolved = await locationService.reverseGeocode(coords.latitude, coords.longitude);
-      if (resolved?.address) {
-        readable = resolved.address;
-        resolvedArea = resolved.area || 'Hyderabad';
-      }
-    } catch {}
-
-    if (type === 'pickup') {
-      userEditedPickupRef.current = true;
-      setPickupCoords(coords);
-      setPickupLocation(readable);
-      locationService.saveLocation({
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        address: readable,
-        area: resolvedArea,
-        city: 'Hyderabad',
-        isFallback: false,
-      });
-    } else if (type === 'destination') {
-      setDestinationCoords(coords);
-      setDestinationLocation(readable);
-    } else if (type.startsWith('stop-')) {
-      const stopIdx = parseInt(type.replace('stop-', ''), 10);
-      setIntermediateStops(prev => {
-        const copy = [...prev];
-        if (copy[stopIdx]) {
-          copy[stopIdx] = {
-            ...copy[stopIdx],
-            latitude: coords.latitude,
-            longitude: coords.longitude,
-            address: readable,
-          };
-        }
-        return copy;
-      });
-    }
-    setActivePinSelection('none');
-  };
+  // Unused legacy handler kept minimal if needed — OpenStreetMap pin-click removed in favor of GPS & Google Maps Links
+  const _clearSelection = () => {};
+  void _clearSelection;
 
   const handleAddStop = () => {
     if (intermediateStops.length >= 4) {
@@ -390,6 +351,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       estimatedFare: estimatedFareResult.totalEstimatedFare,
 
       pickupCoords,
+      pickupMapUrl: generatedPickupMapUrl,
       destinationCoords,
       intermediateStops: intermediateStops.filter(s => s.latitude !== 0 && s.longitude !== 0),
       isReturnTrip,
@@ -554,54 +516,58 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 </button>
               </div>
 
-              {/* Interactive Map */}
-              <div className="rounded-2xl overflow-hidden border border-slate-200">
-                <RouteMap
-                  pickupCoords={pickupCoords}
-                  destinationCoords={destinationCoords}
-                  intermediateStops={intermediateStops.filter(s => s.latitude !== 0 && s.longitude !== 0)}
-                  outboundPolyline={routeResult?.outboundPolyline || []}
-                  returnPolyline={routeResult?.returnPolyline || []}
-                  isReturnTrip={isReturnTrip}
-                  interactive={true}
-                  activePinSelection={activePinSelection}
-                  onLocationSelect={handleMapLocationSelect}
-                  height="180px"
-                />
+              {/* 1-TAP LIVE GPS CAPTURE & GENERATED GOOGLE MAPS PICKUP LINK */}
+              <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 block">
+                      Customer Live Pickup Pin (Google Maps)
+                    </span>
+                    <p className="text-[11px] text-slate-600">
+                      Capture your current GPS location or paste a Google Maps link — sent directly to driver when accepted.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleUseGpsForPickup}
+                    disabled={isGpsLocating}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+                  >
+                    <Compass className={`w-4 h-4 ${isGpsLocating ? 'animate-spin' : ''}`} />
+                    <span>{isGpsLocating ? 'Capturing GPS...' : 'Capture Current Location'}</span>
+                  </button>
+                </div>
+
+                <div className="bg-white rounded-xl border border-emerald-200/80 px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono text-slate-600 truncate">
+                    {generatedPickupMapUrl}
+                  </span>
+                  <a
+                    href={generatedPickupMapUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[10px] font-black text-emerald-700 hover:underline shrink-0 inline-flex items-center gap-1"
+                  >
+                    <span>Test in Maps</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
               </div>
 
-              {/* Pin Selection Buttons */}
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActivePinSelection(activePinSelection === 'pickup' ? 'none' : 'pickup')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    activePinSelection === 'pickup'
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                  }`}
-                >
-                  <MapPin className="w-3.5 h-3.5" />
-                  <span>{activePinSelection === 'pickup' ? 'Tap Map to Set Pickup' : 'Set Pickup on Map'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActivePinSelection(activePinSelection === 'destination' ? 'none' : 'destination')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    activePinSelection === 'destination'
-                      ? 'bg-red-600 text-white border-red-600 shadow-sm'
-                      : 'bg-red-50 text-red-800 border-red-200 hover:bg-red-100'
-                  }`}
-                >
-                  <Navigation className="w-3.5 h-3.5" />
-                  <span>{activePinSelection === 'destination' ? 'Tap Map to Set Drop' : 'Set Drop on Map'}</span>
-                </button>
-              </div>
+              {/* Google Maps Route & Pickup Summary Card */}
+              <RouteMap
+                pickupCoords={pickupCoords}
+                destinationCoords={destinationCoords}
+                pickupAddress={pickupLocation}
+                destinationAddress={destinationLocation}
+                pickupMapUrl={generatedPickupMapUrl}
+                intermediateStops={intermediateStops.filter(s => (s.latitude && s.longitude) || s.address)}
+                isReturnTrip={isReturnTrip}
+              />
 
               {/* Pickup Address */}
               <LocationSearchInput
-                label="Pickup Address (Where driver reports)"
+                label="Pickup Address or Paste Google Maps Link"
                 value={pickupLocation}
                 onChange={val => {
                   userEditedPickupRef.current = true;
@@ -614,11 +580,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 }}
                 onUseGps={handleUseGpsForPickup}
                 isGpsLoading={isGpsLocating}
-                onToggleMapPin={() => setActivePinSelection(activePinSelection === 'pickup' ? 'none' : 'pickup')}
-                isSettingOnMap={activePinSelection === 'pickup'}
                 dotColor="emerald"
                 showQuickPicks={true}
-                placeholder="Search pickup area, landmark or street..."
+                placeholder="Capture GPS, type landmark, or paste Google Maps link..."
               />
 
               {/* Intermediate Stops */}
@@ -664,11 +628,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   setDestinationCoords({ latitude: point.latitude, longitude: point.longitude });
                   setDestinationLocation(point.address);
                 }}
-                onToggleMapPin={() => setActivePinSelection(activePinSelection === 'destination' ? 'none' : 'destination')}
-                isSettingOnMap={activePinSelection === 'destination'}
                 dotColor="red"
                 showQuickPicks={true}
-                placeholder="Search drop destination or landmark..."
+                placeholder="Search drop destination, landmark, or paste Google Maps link..."
               />
 
               <div className="flex items-center justify-between pt-1">

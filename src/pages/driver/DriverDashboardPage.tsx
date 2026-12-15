@@ -12,7 +12,7 @@ import { driversService } from '../../services/drivers';
 import { bookingsService, parseUtcTimestampMs } from '../../services/bookings';
 import { dbService } from '../../services/database';
 import { gpsService } from '../../services/gps';
-import { locationService } from '../../services/location';
+import { locationService, buildGoogleMapsLocationUrl, buildGoogleMapsDirectionsUrl } from '../../services/location';
 import { billingService } from '../../services/billing';
 import { faresService, PlatformFares } from '../../services/fares';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
@@ -929,6 +929,72 @@ export const DriverDashboardPage: React.FC = () => {
                       </a>
                     </div>
                   </div>
+
+                  {/* UNLOCKED CUSTOMER PICKUP GOOGLE MAPS LINK & NAVIGATION (After Driver Accepts) */}
+                  {(() => {
+                    const pickupPinLink =
+                      b.pickupMapUrl ||
+                      buildGoogleMapsLocationUrl(b.pickupCoords?.latitude, b.pickupCoords?.longitude, b.pickupLocation);
+                    const goPickupNavLink = buildGoogleMapsDirectionsUrl(
+                      b.pickupCoords?.latitude,
+                      b.pickupCoords?.longitude,
+                      b.pickupLocation
+                    );
+                    const fullTripNavLink = buildGoogleMapsDirectionsUrl(
+                      b.destinationCoords?.latitude,
+                      b.destinationCoords?.longitude,
+                      b.destinationLocation,
+                      b.pickupCoords?.latitude,
+                      b.pickupCoords?.longitude,
+                      b.intermediateStops
+                    );
+
+                    return (
+                      <div className="bg-sky-50/90 p-3.5 rounded-2xl border-2 border-sky-300 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-sky-800 block">
+                              Customer Pickup Location (Google Maps Ready)
+                            </span>
+                            <p className="text-xs font-extrabold text-slate-900 mt-0.5 leading-snug">
+                              {b.pickupLocation}
+                            </p>
+                            {b.pickupCoords?.latitude ? (
+                              <span className="text-[10px] font-mono text-slate-500 block mt-0.5">
+                                GPS: {b.pickupCoords.latitude.toFixed(5)}, {b.pickupCoords.longitude.toFixed(5)}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <div className="bg-white border border-sky-200 rounded-xl px-2.5 py-1.5 text-[10px] font-mono text-slate-600 truncate">
+                          {pickupPinLink}
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <a
+                            href={goPickupNavLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 py-2.5 px-3.5 bg-brand-600 hover:bg-brand-700 text-white font-black text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 transition-all"
+                          >
+                            <Navigation className="w-4 h-4" />
+                            <span>Go to Pickup (Google Maps)</span>
+                            <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                          </a>
+                          <a
+                            href={fullTripNavLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="py-2.5 px-3 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs rounded-xl border border-slate-300 flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <MapPin className="w-3.5 h-3.5 text-red-500" />
+                            <span>Full Route ↗</span>
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* ROUTE & VEHICLE DETAILS */}
                   <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-2 text-xs">

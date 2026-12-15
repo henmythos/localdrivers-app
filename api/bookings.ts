@@ -89,10 +89,18 @@ export default async function handler(req: any, res: any) {
         const createdAtIso = toIsoUtc(row.created_at) || new Date().toISOString();
         const updatedAtIso = toIsoUtc(row.updated_at) || createdAtIso;
         const assignedAtIso = extraData.assignedAt ? toIsoUtc(extraData.assignedAt) : createdAtIso;
+        const pCoords = extraData.pickupCoords;
+        const fallbackMapQuery =
+          pCoords && pCoords.latitude && pCoords.longitude
+            ? `${Number(pCoords.latitude).toFixed(6)},${Number(pCoords.longitude).toFixed(6)}`
+            : encodeURIComponent(String(row.pickup_location || 'Hyderabad'));
+        const resolvedPickupMapUrl =
+          extraData.pickupMapUrl || `https://www.google.com/maps/search/?api=1&query=${fallbackMapQuery}`;
 
         // Spread extraData FIRST so authoritative SQL columns always win
         return {
           ...extraData,
+          pickupMapUrl: resolvedPickupMapUrl,
           id: String(row.id),
           customerName: String(row.customer_name),
           customerPhone: String(row.customer_phone),
@@ -784,9 +792,17 @@ export default async function handler(req: any, res: any) {
       const cleanCustomerEmail = customerEmail ? String(customerEmail).trim().toLowerCase() : '';
       const cleanCustomerId = customerId ? String(customerId).trim() : '';
       const driverLivingArea = String(driverRow.living_area || driverRow.area || 'Hyderabad');
+      const rawPickupCoords = otherDetails?.pickupCoords;
+      const resolvedPickupMapUrl =
+        body.pickupMapUrl ||
+        otherDetails?.pickupMapUrl ||
+        (rawPickupCoords?.latitude && rawPickupCoords?.longitude
+          ? `https://www.google.com/maps/search/?api=1&query=${Number(rawPickupCoords.latitude).toFixed(6)},${Number(rawPickupCoords.longitude).toFixed(6)}`
+          : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(String(pickupLocation || 'Hyderabad'))}`);
 
       const dataJson = JSON.stringify({
         ...(otherDetails || {}),
+        pickupMapUrl: resolvedPickupMapUrl,
         customerEmail: cleanCustomerEmail || undefined,
         customerId: cleanCustomerId || undefined,
         driverLivingArea,
@@ -898,6 +914,7 @@ export default async function handler(req: any, res: any) {
         serviceTitle: serviceTitle || 'City Driver',
         status: 'Pending',
         pickupLocation,
+        pickupMapUrl: resolvedPickupMapUrl,
         destinationLocation: destinationLocation || '',
         date: date || '',
         time: time || '',

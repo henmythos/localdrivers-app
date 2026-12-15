@@ -584,7 +584,7 @@ export const BookingDetailPage: React.FC = () => {
       {/* PLANNED ROUTE MAP & DISTANCE DETAILS */}
       <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-soft mb-6">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="font-extrabold text-slate-900 text-base">Road Route & Location Map</h3>
+          <h3 className="font-extrabold text-slate-900 text-base">Google Maps Pickup Pin &amp; Route</h3>
           <span className="text-xs font-black text-brand-700 bg-brand-50 px-2.5 py-1 rounded-full border border-brand-200">
             {booking.estimatedDistanceKm || 10} km Road Route
           </span>
@@ -593,13 +593,13 @@ export const BookingDetailPage: React.FC = () => {
         <RouteMap
           pickupCoords={booking.pickupCoords}
           destinationCoords={booking.destinationCoords}
+          pickupAddress={booking.pickupLocation}
+          destinationAddress={booking.destinationLocation}
+          pickupMapUrl={booking.pickupMapUrl}
           intermediateStops={booking.intermediateStops}
-          outboundPolyline={booking.routePolyline}
           isReturnTrip={booking.isReturnTrip}
           actualStartCoords={booking.tripStartLocation?.latitude ? { latitude: booking.tripStartLocation.latitude, longitude: booking.tripStartLocation.longitude } : undefined}
           actualEndCoords={booking.tripEndLocation?.latitude ? { latitude: booking.tripEndLocation.latitude, longitude: booking.tripEndLocation.longitude } : undefined}
-          interactive={false}
-          height="250px"
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 text-xs">

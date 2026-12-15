@@ -1,5 +1,7 @@
-// OpenStreetMap & Road Routing Service
-// Integrates Leaflet, OpenStreetMap tiles, Nominatim, and OSRM (Open Source Routing Machine)
+// Google Maps & Hyderabad Road Distance Estimation Service
+// Zero OpenStreetMap / Leaflet / Nominatim / OSRM dependencies
+
+import { parseGoogleMapsUrlOrCoords } from './location';
 
 export interface RoutePoint {
   latitude: number;
@@ -151,117 +153,59 @@ const generateRoadCurvedPolyline = (
 class RoutingService {
   private cache = new Map<string, RouteResult>();
 
-  // Search Address using Hyderabad Landmarks + Photon/Nominatim Autocomplete APIs + Google Maps fallback
+  // Search Address using Hyderabad Landmarks & Google Maps Share Links / Coordinates
   public async searchAddress(query: string): Promise<RoutePoint[]> {
-    const clean = query.trim().toLowerCase();
+    const raw = query.trim();
+    const clean = raw.toLowerCase();
     if (!clean || clean.length < 2) return [];
 
-    // 1. Check local landmark matches first (instant 0ms response)
+    // Check if user pasted a Google Maps URL or raw lat,lng coordinates
+    const parsedCoords = parseGoogleMapsUrlOrCoords(raw);
+    if (parsedCoords) {
+      return [
+        {
+          latitude: parsedCoords.latitude,
+          longitude: parsedCoords.longitude,
+          address: `Google Maps Pin (${parsedCoords.latitude.toFixed(5)}, ${parsedCoords.longitude.toFixed(5)})`,
+        },
+      ];
+    }
+
+    // Match local Hyderabad landmarks
     const matchedLandmarks = HYDERABAD_LANDMARKS.filter(
       l => l.name.toLowerCase().includes(clean) || l.area.toLowerCase().includes(clean)
-    ).slice(0, 6).map(l => ({
-      latitude: l.lat,
-      longitude: l.lng,
-      address: `${l.name}, Hyderabad`,
-    }));
-
-    // If query matches a landmark with high confidence, return immediately
-    if (matchedLandmarks.length >= 4) {
-      return matchedLandmarks;
-    }
-
-    // 2. Query Photon Komoot API (fast OpenStreetMap autocomplete search, geo-biased to Hyderabad 17.3850, 78.4867)
-    try {
-      const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&lat=17.3850&lon=78.4867&limit=6`;
-      const photonRes = await fetch(photonUrl, { signal: AbortSignal.timeout(3000) });
-      if (photonRes.ok) {
-        const photonData = await photonRes.json();
-        if (photonData?.features && photonData.features.length > 0) {
-          const photonResults: RoutePoint[] = photonData.features
-            .filter((f: any) => f.geometry?.coordinates)
-            .map((f: any) => {
-              const p = f.properties || {};
-              const title = [p.name, p.street, p.district || p.suburb, p.city || 'Hyderabad']
-                .filter(Boolean)
-                .join(', ');
-              return {
-                latitude: Number(f.geometry.coordinates[1].toFixed(5)),
-                longitude: Number(f.geometry.coordinates[0].toFixed(5)),
-                address: title || `${p.name || 'Location'}, Hyderabad`,
-              };
-            });
-
-          const combined = [...matchedLandmarks];
-          for (const item of photonResults) {
-            if (!combined.some(c => calculateStraightLineDistance(c.latitude, c.longitude, item.latitude, item.longitude) < 0.2)) {
-              combined.push(item);
-            }
-          }
-          if (combined.length >= 3) {
-            return combined.slice(0, 6);
-          }
-        }
-      }
-    } catch {
-      // Photon fallback
-    }
-
-    // 3. Fallback to OpenStreetMap Nominatim with Hyderabad biasing
-    try {
-      const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-        query + ', Hyderabad'
-      )}&limit=5&addressdetails=1`;
-
-      const res = await fetch(url, {
-        headers: {
-          'Accept-Language': 'en',
-        },
-        signal: AbortSignal.timeout(3000),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        const nominatimResults: RoutePoint[] = data.map((item: any) => ({
-          latitude: parseFloat(item.lat),
-          longitude: parseFloat(item.lon),
-          address: item.display_name.split(',').slice(0, 3).join(','),
-        }));
-
-        const combined = [...matchedLandmarks];
-        for (const nr of nominatimResults) {
-          if (!combined.some(c => calculateStraightLineDistance(c.latitude, c.longitude, nr.latitude, nr.longitude) < 0.2)) {
-            combined.push(nr);
-          }
-        }
-        return combined.slice(0, 6);
-      }
-    } catch {
-      // Return local landmark matches if network request fails
-    }
+    )
+      .slice(0, 6)
+      .map(l => ({
+        latitude: l.lat,
+        longitude: l.lng,
+        address: `${l.name}, Hyderabad`,
+      }));
 
     return matchedLandmarks;
   }
 
-  // Forward Geocode an address string to coordinates
+  // Forward Geocode an address string or Google Maps URL to coordinates
   public async geocodeAddress(query: string): Promise<RoutePoint | null> {
     const clean = query.trim();
     if (!clean) return null;
 
-    // Check if coordinates were entered in format "(17.43, 78.40)" or "17.43, 78.40"
-    const coordMatch = clean.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
-    if (coordMatch) {
-      const lat = parseFloat(coordMatch[1]);
-      const lng = parseFloat(coordMatch[2]);
-      if (!isNaN(lat) && !isNaN(lng) && lat >= 15 && lat <= 20 && lng >= 76 && lng <= 82) {
-        return { latitude: lat, longitude: lng, address: clean };
-      }
+    const parsedCoords = parseGoogleMapsUrlOrCoords(clean);
+    if (parsedCoords) {
+      return {
+        latitude: parsedCoords.latitude,
+        longitude: parsedCoords.longitude,
+        address: clean.startsWith('http')
+          ? `Google Maps Pin (${parsedCoords.latitude.toFixed(5)}, ${parsedCoords.longitude.toFixed(5)})`
+          : clean,
+      };
     }
 
     const results = await this.searchAddress(clean);
     return results.length > 0 ? results[0] : null;
   }
 
-  // Calculate road route distance via OSRM Public Routing Engine with return-trip support
+  // Calculate estimated Hyderabad road route distance (1.35x road curvature factor)
   public async calculateRoadRoute(
     pickup: { latitude: number; longitude: number },
     destination: { latitude: number; longitude: number },
@@ -273,82 +217,19 @@ class RoutingService {
       return this.cache.get(cacheKey)!;
     }
 
-    // Build outbound waypoints: pickup -> stops -> destination
-    const outboundCoords: [number, number][] = [
-      [pickup.longitude, pickup.latitude],
-      ...intermediateStops.map(s => [s.longitude, s.latitude] as [number, number]),
-      [destination.longitude, destination.latitude],
-    ];
-
-    try {
-      const coordString = outboundCoords.map(c => `${c[0]},${c[1]}`).join(';');
-      const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordString}?overview=full&geometries=geojson`;
-
-      const response = await fetch(osrmUrl);
-      if (response.ok) {
-        const data = await response.json();
-        if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
-          const mainRoute = data.routes[0];
-          const outboundDistKm = Number((mainRoute.distance / 1000).toFixed(1));
-          const durationMins = Math.round(mainRoute.duration / 60);
-
-          // GeoJSON coordinates come as [lng, lat], Leaflet polyline expects [lat, lng]
-          const outboundPolyline: [number, number][] = mainRoute.geometry.coordinates.map(
-            (c: [number, number]) => [c[1], c[0]]
-          );
-
-          let returnDistKm = 0;
-          let returnPolyline: [number, number][] = [];
-
-          if (isReturnTrip) {
-            // For return trip, route from destination back to pickup
-            const returnCoordString = `${destination.longitude},${destination.latitude};${pickup.longitude},${pickup.latitude}`;
-            const returnUrl = `https://router.project-osrm.org/route/v1/driving/${returnCoordString}?overview=full&geometries=geojson`;
-
-            const returnRes = await fetch(returnUrl);
-            if (returnRes.ok) {
-              const returnData = await returnRes.json();
-              if (returnData.code === 'Ok' && returnData.routes?.[0]) {
-                returnDistKm = Number((returnData.routes[0].distance / 1000).toFixed(1));
-                returnPolyline = returnData.routes[0].geometry.coordinates.map(
-                  (c: [number, number]) => [c[1], c[0]]
-                );
-              }
-            }
-            if (returnDistKm === 0) {
-              returnDistKm = outboundDistKm;
-              returnPolyline = [...outboundPolyline].reverse();
-            }
-          }
-
-          const result: RouteResult = {
-            outboundDistanceKm: outboundDistKm,
-            returnDistanceKm: returnDistKm,
-            totalDistanceKm: Number((outboundDistKm + returnDistKm).toFixed(1)),
-            durationMinutes: durationMins * (isReturnTrip ? 2 : 1),
-            outboundPolyline,
-            returnPolyline,
-            isSimulatedFallback: false,
-          };
-
-          this.cache.set(cacheKey, result);
-          return result;
-        }
-      }
-    } catch {
-      // Fallback to curvature-adjusted road estimate if OSRM is offline or rate-limited
+    const waypoints = [pickup, ...intermediateStops, destination];
+    let totalStraightKm = 0;
+    for (let i = 0; i < waypoints.length - 1; i++) {
+      totalStraightKm += calculateStraightLineDistance(
+        waypoints[i].latitude,
+        waypoints[i].longitude,
+        waypoints[i + 1].latitude,
+        waypoints[i + 1].longitude
+      );
     }
 
-    // High-Fidelity Curvature Fallback (1.35x Hyderabad Urban/State Road Factor)
-    const straightDist = calculateStraightLineDistance(
-      pickup.latitude,
-      pickup.longitude,
-      destination.latitude,
-      destination.longitude
-    );
-
     const roadCurvatureFactor = 1.35;
-    const outboundDistKm = Number((straightDist * roadCurvatureFactor).toFixed(1));
+    const outboundDistKm = Number(Math.max(1, totalStraightKm * roadCurvatureFactor).toFixed(1));
     const returnDistKm = isReturnTrip ? outboundDistKm : 0;
     const totalDistanceKm = Number((outboundDistKm + returnDistKm).toFixed(1));
     const durationMinutes = Math.round(outboundDistKm * 2.2 * (isReturnTrip ? 2 : 1));
@@ -357,26 +238,20 @@ class RoutingService {
       [pickup.latitude, pickup.longitude],
       [destination.latitude, destination.longitude]
     );
+    const returnPolyline = isReturnTrip ? [...outboundPolyline].reverse() : [];
 
-    const returnPolyline = isReturnTrip
-      ? generateRoadCurvedPolyline(
-          [destination.latitude, destination.longitude],
-          [pickup.latitude, pickup.longitude]
-        )
-      : [];
-
-    const fallbackResult: RouteResult = {
+    const result: RouteResult = {
       outboundDistanceKm: outboundDistKm,
       returnDistanceKm: returnDistKm,
       totalDistanceKm,
       durationMinutes,
       outboundPolyline,
       returnPolyline,
-      isSimulatedFallback: true,
+      isSimulatedFallback: false,
     };
 
-    this.cache.set(cacheKey, fallbackResult);
-    return fallbackResult;
+    this.cache.set(cacheKey, result);
+    return result;
   }
 }
 

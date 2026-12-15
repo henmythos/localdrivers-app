@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { MapPin, Search, X, Loader2, Navigation, Compass, Check } from 'lucide-react';
-import { routingService, RoutePoint, HYDERABAD_LANDMARKS } from '../../services/routing';
+import { MapPin, Search, X, Loader2, Compass } from 'lucide-react';
+import { routingService, RoutePoint } from '../../services/routing';
+import { parseGoogleMapsUrlOrCoords } from '../../services/location';
 
 interface LocationSearchInputProps {
   label: string;
@@ -183,11 +184,11 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
               className={`text-[11px] font-bold flex items-center gap-1 px-2 py-0.5 rounded-lg transition-all ${
                 isSettingOnMap
                   ? 'bg-slate-900 text-white shadow-sm ring-1 ring-slate-900'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
               }`}
             >
-              <Navigation className="w-3 h-3" />
-              <span>{isSettingOnMap ? 'Tap Map' : 'Set on Map'}</span>
+              <MapPin className="w-3 h-3" />
+              <span>Google Maps</span>
             </button>
           )}
         </div>
@@ -207,8 +208,20 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
           type="text"
           value={value}
           onChange={e => {
+            const val = e.target.value;
             setHasInteracted(true);
-            onChange(e.target.value);
+            onChange(val);
+            const parsed = parseGoogleMapsUrlOrCoords(val);
+            if (parsed) {
+              lastSelectedValueRef.current = val;
+              onSelectLocation({
+                latitude: parsed.latitude,
+                longitude: parsed.longitude,
+                address: val.startsWith('http')
+                  ? `Google Maps Pin (${parsed.latitude.toFixed(5)}, ${parsed.longitude.toFixed(5)})`
+                  : val,
+              });
+            }
           }}
           onFocus={() => {
             setHasInteracted(true);

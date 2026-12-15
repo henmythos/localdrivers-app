@@ -1,12 +1,14 @@
-import React, { useEffect, useRef } from 'react';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
-import { MapPin, Navigation, Compass } from 'lucide-react';
+import React, { useState } from 'react';
+import { MapPin, Navigation, ExternalLink, Copy, Check, Compass } from 'lucide-react';
 import { TripStop } from '../../types';
+import { buildGoogleMapsLocationUrl, buildGoogleMapsDirectionsUrl } from '../../services/location';
 
 interface RouteMapProps {
   pickupCoords?: { latitude: number; longitude: number };
   destinationCoords?: { latitude: number; longitude: number };
+  pickupAddress?: string;
+  destinationAddress?: string;
+  pickupMapUrl?: string;
   intermediateStops?: TripStop[];
   outboundPolyline?: [number, number][];
   returnPolyline?: [number, number][];
@@ -14,283 +16,200 @@ interface RouteMapProps {
   actualStartCoords?: { latitude: number; longitude: number };
   actualEndCoords?: { latitude: number; longitude: number };
   interactive?: boolean;
-  activePinSelection?: 'pickup' | 'destination' | 'none' | string;
+  activePinSelection?: string;
   onLocationSelect?: (type: string, coords: { latitude: number; longitude: number }) => void;
   height?: string;
 }
 
-// Custom clean SVG pin icons using L.divIcon
-const createCustomPinIcon = (color: string, label: string) => {
-  return L.divIcon({
-    className: 'custom-leaflet-marker',
-    html: `
-      <div style="position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
-        <div style="background-color: ${color}; color: white; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-weight: 800; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.3); border: 2px solid white; white-space: nowrap;">
-          ${label}
-        </div>
-        <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid ${color};"></div>
-      </div>
-    `,
-    iconSize: [60, 36],
-    iconAnchor: [30, 36],
-  });
-};
-
 export const RouteMap: React.FC<RouteMapProps> = ({
   pickupCoords,
   destinationCoords,
+  pickupAddress,
+  destinationAddress,
+  pickupMapUrl,
   intermediateStops = [],
-  outboundPolyline = [],
-  returnPolyline = [],
   isReturnTrip = false,
   actualStartCoords,
   actualEndCoords,
-  interactive = false,
-  activePinSelection = 'none',
-  onLocationSelect,
-  height = '320px',
 }) => {
-  const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<L.Map | null>(null);
-  const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const [copied, setCopied] = useState(false);
 
-  // Initialize Map
-  useEffect(() => {
-    if (!mapContainerRef.current) return;
+  const resolvedPickupUrl =
+    pickupMapUrl ||
+    buildGoogleMapsLocationUrl(pickupCoords?.latitude, pickupCoords?.longitude, pickupAddress);
 
-    if (!mapInstanceRef.current) {
-      const defaultCenter: [number, number] = pickupCoords
-        ? [pickupCoords.latitude, pickupCoords.longitude]
-        : [17.4126, 78.4071]; // Hyderabad center
+  const pickupNavigationUrl = buildGoogleMapsDirectionsUrl(
+    pickupCoords?.latitude,
+    pickupCoords?.longitude,
+    pickupAddress
+  );
 
-      const map = L.map(mapContainerRef.current, {
-        center: defaultCenter,
-        zoom: 12,
-        zoomControl: true,
-        scrollWheelZoom: false,
-      });
+  const validStops = intermediateStops.filter(
+    s => (s.latitude && s.longitude) || (s.address && s.address.trim().length > 0)
+  );
 
-      // OpenStreetMap Tile Layer
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-        maxZoom: 19,
-      }).addTo(map);
+  const fullRouteUrl = buildGoogleMapsDirectionsUrl(
+    destinationCoords?.latitude,
+    destinationCoords?.longitude,
+    destinationAddress,
+    pickupCoords?.latitude,
+    pickupCoords?.longitude,
+    validStops
+  );
 
-      const layerGroup = L.layerGroup().addTo(map);
-      layerGroupRef.current = layerGroup;
-      mapInstanceRef.current = map;
-
-      // Invalidate size to ensure crisp rendering inside modals or delayed layouts
-      setTimeout(() => {
-        try {
-          map.invalidateSize();
-        } catch {}
-      }, 250);
-    }
-
-    return () => {
-      // Map cleanup on unmount
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-    };
-  }, []);
-
-  // Update Click Handler for Interactive Pin Selection
-  useEffect(() => {
-    const map = mapInstanceRef.current;
-    if (!map) return;
-
-    const handleMapClick = (e: L.LeafletMouseEvent) => {
-      if (!interactive || activePinSelection === 'none' || !onLocationSelect) return;
-      onLocationSelect(activePinSelection, {
-        latitude: Number(e.latlng.lat.toFixed(5)),
-        longitude: Number(e.latlng.lng.toFixed(5)),
-      });
-    };
-
-    map.on('click', handleMapClick);
-    return () => {
-      map.off('click', handleMapClick);
-    };
-  }, [interactive, activePinSelection, onLocationSelect]);
-
-  // Redraw Markers and Polylines
-  useEffect(() => {
-    const map = mapInstanceRef.current;
-    const layerGroup = layerGroupRef.current;
-    if (!map || !layerGroup) return;
-
-    layerGroup.clearLayers();
-    const boundsPoints: [number, number][] = [];
-
-    // 1. Planned Pickup Marker
-    if (pickupCoords && pickupCoords.latitude && pickupCoords.longitude) {
-      const pos: [number, number] = [pickupCoords.latitude, pickupCoords.longitude];
-      boundsPoints.push(pos);
-      const marker = L.marker(pos, {
-        icon: createCustomPinIcon('#10b981', 'Pickup'),
-        draggable: interactive && activePinSelection === 'pickup',
-      });
-      if (interactive && onLocationSelect) {
-        marker.on('dragend', (e) => {
-          const latlng = e.target.getLatLng();
-          onLocationSelect('pickup', { latitude: latlng.lat, longitude: latlng.lng });
-        });
-      }
-      marker.addTo(layerGroup);
-    }
-
-    // 2. Intermediate Stops
-    intermediateStops.forEach((stop, idx) => {
-      if (stop.latitude && stop.longitude) {
-        const pos: [number, number] = [stop.latitude, stop.longitude];
-        boundsPoints.push(pos);
-        const isSelectedStop = activePinSelection === `stop-${idx}` || activePinSelection === `stop-${stop.id}`;
-        const marker = L.marker(pos, {
-          icon: createCustomPinIcon('#f59e0b', `Stop ${idx + 1}`),
-          draggable: interactive && isSelectedStop,
-        });
-        if (interactive && onLocationSelect) {
-          marker.on('dragend', (e) => {
-            const latlng = e.target.getLatLng();
-            onLocationSelect(`stop-${idx}`, { latitude: latlng.lat, longitude: latlng.lng });
-          });
-        }
-        marker.addTo(layerGroup);
-      }
-    });
-
-    // 3. Planned Destination Marker
-    if (destinationCoords && destinationCoords.latitude && destinationCoords.longitude) {
-      const pos: [number, number] = [destinationCoords.latitude, destinationCoords.longitude];
-      boundsPoints.push(pos);
-      const marker = L.marker(pos, {
-        icon: createCustomPinIcon('#ef4444', 'Drop-off'),
-        draggable: interactive && activePinSelection === 'destination',
-      });
-      if (interactive && onLocationSelect) {
-        marker.on('dragend', (e) => {
-          const latlng = e.target.getLatLng();
-          onLocationSelect('destination', { latitude: latlng.lat, longitude: latlng.lng });
-        });
-      }
-      marker.addTo(layerGroup);
-    }
-
-    // 4. Actual Recorded Start GPS Marker (if trip started)
-    if (actualStartCoords && actualStartCoords.latitude && actualStartCoords.longitude) {
-      const pos: [number, number] = [actualStartCoords.latitude, actualStartCoords.longitude];
-      boundsPoints.push(pos);
-      L.marker(pos, {
-        icon: createCustomPinIcon('#3b82f6', 'Actual Start (GPS)'),
-      }).addTo(layerGroup);
-    }
-
-    // 5. Actual Recorded End GPS Marker (if trip ended)
-    if (actualEndCoords && actualEndCoords.latitude && actualEndCoords.longitude) {
-      const pos: [number, number] = [actualEndCoords.latitude, actualEndCoords.longitude];
-      boundsPoints.push(pos);
-      L.marker(pos, {
-        icon: createCustomPinIcon('#6366f1', 'Actual End (GPS)'),
-      }).addTo(layerGroup);
-    }
-
-    // 6. Draw Outbound Road Route Polyline
-    if (outboundPolyline.length > 0) {
-      L.polyline(outboundPolyline, {
-        color: '#2563eb',
-        weight: 5,
-        opacity: 0.85,
-        lineCap: 'round',
-        lineJoin: 'round',
-      }).addTo(layerGroup);
-      outboundPolyline.forEach(p => boundsPoints.push(p));
-    }
-
-    // 7. Draw Return Road Route Polyline
-    if (isReturnTrip && returnPolyline.length > 0) {
-      L.polyline(returnPolyline, {
-        color: '#7c3aed',
-        weight: 4,
-        opacity: 0.8,
-        dashArray: '8, 8',
-        lineCap: 'round',
-        lineJoin: 'round',
-      }).addTo(layerGroup);
-      returnPolyline.forEach(p => boundsPoints.push(p));
-    }
-
-    // Adjust Map View to Fit All Bounds
-    if (boundsPoints.length > 1) {
-      try {
-        const bounds = L.latLngBounds(boundsPoints);
-        map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
-        map.invalidateSize();
-      } catch {}
-    } else if (boundsPoints.length === 1) {
-      map.setView(boundsPoints[0], 14);
-      try {
-        map.invalidateSize();
-      } catch {}
-    }
-  }, [
-    pickupCoords,
-    destinationCoords,
-    intermediateStops,
-    outboundPolyline,
-    returnPolyline,
-    isReturnTrip,
-    actualStartCoords,
-    actualEndCoords,
-    interactive,
-    activePinSelection,
-    onLocationSelect,
-  ]);
+  const handleCopyPickupLink = async () => {
+    try {
+      await navigator.clipboard.writeText(resolvedPickupUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
+  };
 
   return (
-    <div className="relative rounded-2xl overflow-hidden border border-slate-200/90 shadow-inner z-0">
-      <div ref={mapContainerRef} style={{ height, width: '100%' }} className="z-0" />
-
-      {/* Interactive Helper Hint Badge */}
-      {interactive && activePinSelection !== 'none' && (
-        <div className="absolute top-3 left-3 z-[400] bg-slate-900/90 text-white backdrop-blur-md px-3 py-1.5 rounded-xl text-[11px] font-bold shadow-lg flex items-center gap-1.5 border border-white/20">
-          <MapPin
-            className={`w-3.5 h-3.5 ${
-              activePinSelection === 'pickup'
-                ? 'text-emerald-400'
-                : activePinSelection === 'destination'
-                ? 'text-red-400'
-                : 'text-amber-400'
-            }`}
-          />
-          <span>
-            Click anywhere on the map to set{' '}
-            {activePinSelection === 'pickup'
-              ? 'Pickup Pin'
-              : activePinSelection === 'destination'
-              ? 'Destination Pin'
-              : activePinSelection.startsWith('stop-')
-              ? `Stop ${Number(activePinSelection.replace('stop-', '')) + 1} Pin`
-              : 'Pin'}
-          </span>
-        </div>
-      )}
-
-      {/* Route Legend Overlay */}
-      {(outboundPolyline.length > 0 || isReturnTrip) && (
-        <div className="absolute bottom-2 left-2 z-[400] bg-white/95 backdrop-blur-md px-2.5 py-1.5 rounded-lg border border-slate-200 text-[10px] font-bold text-slate-700 shadow-md flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            <span className="w-3 h-1 bg-blue-600 rounded-full inline-block"></span>
-            <span>Outbound Route</span>
+    <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 via-white to-sky-50/40 p-4 space-y-3 shadow-inner">
+      {/* Header Row */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+            <MapPin className="w-4 h-4" />
           </div>
-          {isReturnTrip && (
-            <div className="flex items-center gap-1.5">
-              <span className="w-3 h-1 bg-purple-600 border-b border-dashed border-purple-600 inline-block"></span>
-              <span>Return Route</span>
-            </div>
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 block">
+              Google Maps Integration
+            </span>
+            <h4 className="text-xs font-black text-slate-900">
+              Pickup Pin &amp; Trip Directions
+            </h4>
+          </div>
+        </div>
+
+        <a
+          href={fullRouteUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors self-start sm:self-auto"
+        >
+          <Navigation className="w-3.5 h-3.5 text-sky-400" />
+          <span>Full Route in Google Maps</span>
+          <ExternalLink className="w-3 h-3 opacity-80" />
+        </a>
+      </div>
+
+      {/* Captured Pickup Link Box */}
+      <div className="bg-white rounded-xl border border-emerald-200 p-3 space-y-2 shadow-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-100 shrink-0" />
+            <span className="text-[11px] font-extrabold text-emerald-900 truncate">
+              {pickupAddress || 'Customer Pickup Location'}
+            </span>
+          </div>
+          {pickupCoords && pickupCoords.latitude !== 0 && (
+            <span className="text-[10px] font-mono text-slate-500 shrink-0">
+              {pickupCoords.latitude.toFixed(5)}, {pickupCoords.longitude.toFixed(5)}
+            </span>
           )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[10px] font-mono text-slate-600 truncate">
+            {resolvedPickupUrl}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyPickupLink}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold inline-flex items-center gap-1 transition-colors"
+            >
+              {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+              <span>{copied ? 'Copied' : 'Copy Link'}</span>
+            </button>
+            <a
+              href={pickupNavigationUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold inline-flex items-center gap-1 shadow-xs transition-colors"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>Open Pickup Pin</span>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      {/* Intermediate Stops & Drop */}
+      <div className="space-y-1.5 text-xs">
+        {validStops.map((stop, idx) => (
+          <div
+            key={stop.id || idx}
+            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50/70 border border-amber-200/80"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+              <span className="text-[11px] font-bold text-amber-950 truncate">
+                Stop {idx + 1}: {stop.address}
+              </span>
+            </div>
+            <a
+              href={buildGoogleMapsLocationUrl(stop.latitude, stop.longitude, stop.address)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[10px] font-bold text-amber-800 hover:underline shrink-0 inline-flex items-center gap-0.5"
+            >
+              Map <ExternalLink className="w-2.5 h-2.5" />
+            </a>
+          </div>
+        ))}
+
+        {(destinationAddress || (destinationCoords && destinationCoords.latitude !== 0)) && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-slate-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-red-500 ring-2 ring-red-100 shrink-0" />
+              <span className="text-[11px] font-bold text-slate-800 truncate">
+                Drop: {destinationAddress || 'Destination'} {isReturnTrip ? '(Round Trip)' : ''}
+              </span>
+            </div>
+            <a
+              href={buildGoogleMapsLocationUrl(
+                destinationCoords?.latitude,
+                destinationCoords?.longitude,
+                destinationAddress
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[10px] font-bold text-brand-700 hover:underline shrink-0 inline-flex items-center gap-0.5"
+            >
+              Google Maps <ExternalLink className="w-2.5 h-2.5" />
+            </a>
+          </div>
+        )}
+      </div>
+
+      {/* Actual Recorded Start/End GPS Events */}
+      {(actualStartCoords?.latitude || actualEndCoords?.latitude) && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          {actualStartCoords?.latitude ? (
+            <a
+              href={buildGoogleMapsLocationUrl(actualStartCoords.latitude, actualStartCoords.longitude)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-[10px] font-bold hover:bg-blue-100"
+            >
+              <Compass className="w-3 h-3" />
+              <span>Actual Start GPS ↗</span>
+            </a>
+          ) : null}
+          {actualEndCoords?.latitude ? (
+            <a
+              href={buildGoogleMapsLocationUrl(actualEndCoords.latitude, actualEndCoords.longitude)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-bold hover:bg-indigo-100"
+            >
+              <Compass className="w-3 h-3" />
+              <span>Actual End GPS ↗</span>
+            </a>
+          ) : null}
         </div>
       )}
     </div>
