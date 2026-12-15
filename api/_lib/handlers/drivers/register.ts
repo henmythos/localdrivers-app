@@ -1,6 +1,6 @@
 import { initDb } from '../../db.js';
 import { uploadFileBuffer, parseDataUrl } from '../../storage.js';
-import { hashPassword, cleanEnvValue } from '../../auth.js';
+import { hashPassword, cleanEnvValue, verifyFirebaseIdToken } from '../../auth.js';
 
 function generateDriverCode(): string {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -55,23 +55,19 @@ export default async function handler(req: any, res: any) {
       photo = '',
     } = body;
 
-    // 0. Optional Firebase / Google Token Verification (authoritative email identity)
+    // 0. Firebase / Google Token Verification (authoritative email identity)
     let verifiedGoogleEmail = '';
     const authToken = body.firebaseToken || body.idToken || body.clerkToken || clerkToken;
     if (authToken && typeof authToken === 'string') {
-      try {
-        const parts = authToken.split('.');
-        if (parts.length >= 2) {
-          try {
-            const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8'));
-            if (payload && payload.email) {
-              verifiedGoogleEmail = String(payload.email).trim().toLowerCase();
-            }
-          } catch {}
-        }
-      } catch (authErr: any) {
-        console.error(`[API Register Auth Verify Error ${reqId}]:`, authErr.message || authErr);
+      const verified = await verifyFirebaseIdToken(authToken);
+      if (!verified) {
+        return res.status(401).json({
+          success: false,
+          error: 'Invalid or expired Google session token. Please sign in with Google again.',
+          requestId: reqId,
+        });
       }
+      verifiedGoogleEmail = verified.email;
     }
 
     // 1. Validation

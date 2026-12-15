@@ -10,6 +10,7 @@ import { driversService } from '../services/drivers';
 import { dbService } from '../services/database';
 import { BookingModal } from '../components/booking/BookingModal';
 import { ReportDriverModal } from '../components/common/ReportDriverModal';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../utils/avatar';
 
 export const DriverProfilePage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -124,7 +125,8 @@ export const DriverProfilePage: React.FC = () => {
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
             <div className="relative shrink-0">
               <img
-                src={driver.photo || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400'}
+                src={resolveDriverPhoto(driver.photo, driver.name)}
+                onError={(e) => handleDriverPhotoError(e, driver.name)}
                 alt={driver.name}
                 className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl object-cover border-4 border-slate-100 shadow-md"
               />

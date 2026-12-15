@@ -16,6 +16,7 @@ import { BookingModal } from '../components/booking/BookingModal';
 import { LocationSearchInput } from '../components/booking/LocationSearchInput';
 import { useAuth } from '../context/AuthContext';
 import { GoogleAuthButton } from '../components/common/GoogleAuthButton';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../utils/avatar';
 
 interface CustomerHomeProps {
   userLocation: UserLocation;
@@ -850,7 +851,8 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
                       <img
-                        src={driver.photo}
+                        src={resolveDriverPhoto(driver.photo, driver.name)}
+                        onError={(e) => handleDriverPhotoError(e, driver.name)}
                         alt={driver.name}
                         className="w-14 h-14 rounded-2xl object-cover border-2 border-brand-100 shrink-0"
                       />

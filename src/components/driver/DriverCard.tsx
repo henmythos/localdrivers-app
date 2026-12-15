@@ -1,6 +1,7 @@
 import React from 'react';
 import { Star, ShieldCheck, MapPin, Award, Languages, Car, ChevronRight } from 'lucide-react';
 import { Driver } from '../../types';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../../utils/avatar';
 
 interface DriverCardProps {
   driver: Driver;
@@ -16,7 +17,8 @@ export const DriverCard: React.FC<DriverCardProps> = ({ driver, onSelect, onBook
         <div className="flex items-start gap-4">
           <div className="relative shrink-0">
             <img
-              src={driver.photo}
+              src={resolveDriverPhoto(driver.photo, driver.name)}
+              onError={(e) => handleDriverPhotoError(e, driver.name)}
               alt={driver.name}
               className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-slate-100 shadow-sm group-hover:scale-105 transition-transform"
             />

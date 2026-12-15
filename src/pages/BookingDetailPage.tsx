@@ -16,10 +16,13 @@ import { gpsService } from '../services/gps';
 import { RouteMap } from '../components/map/RouteMap';
 import { ReportDriverModal } from '../components/common/ReportDriverModal';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useAuth } from '../context/AuthContext';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../utils/avatar';
 
 export const BookingDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user, isLoaded } = useAuth();
   const [booking, setBooking] = useState<Booking | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
 
@@ -82,7 +85,15 @@ export const BookingDetailPage: React.FC = () => {
       return;
     }
 
-    // 3. Customer verified phone matches booking phone
+    // 3. Google signed-in customer email matches booking customerEmail
+    const signedInEmail = user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase();
+    const bookingEmail = targetBooking.customerEmail?.trim().toLowerCase();
+    if (signedInEmail && bookingEmail && signedInEmail === bookingEmail) {
+      setIsAuthorized(true);
+      return;
+    }
+
+    // 4. Customer verified phone matches booking phone
     const savedPhone = localStorage.getItem('localdrivers_verified_customer_phone');
     if (savedPhone) {
       const savedDigits = savedPhone.replace(/\D/g, '');
@@ -93,7 +104,7 @@ export const BookingDetailPage: React.FC = () => {
       }
     }
 
-    // 4. Booking created on this device
+    // 5. Booking created on this device
     const rawIds = localStorage.getItem('localdrivers_customer_booking_ids');
     if (rawIds) {
       try {
@@ -127,6 +138,13 @@ export const BookingDetailPage: React.FC = () => {
       clearInterval(pollInterval);
     };
   }, [id]);
+
+  // Re-evaluate authorization once Firebase Auth finishes hydrating on cold load
+  useEffect(() => {
+    if (booking && isLoaded) {
+      checkAuthorization(booking);
+    }
+  }, [user, isLoaded, booking]);
 
   // Auto-pass if still pending after 60s (guarded against repeated calls)
   useEffect(() => {
@@ -633,7 +651,8 @@ export const BookingDetailPage: React.FC = () => {
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <img
-              src={booking.driverPhoto}
+              src={resolveDriverPhoto(booking.driverPhoto, booking.driverName)}
+              onError={(e) => handleDriverPhotoError(e, booking.driverName)}
               alt={booking.driverName}
               className="w-16 h-16 rounded-2xl object-cover border-2 border-slate-100 shadow-sm"
             />

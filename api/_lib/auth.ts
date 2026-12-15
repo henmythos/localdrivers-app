@@ -176,3 +176,82 @@ export function verifyDriverAuth(req: any): { sub: string; role: string; phone?:
   return null;
 }
 
+const DEFAULT_FIREBASE_WEB_API_KEY = 'AIzaSyDQL8viVWEqOWQ3P1eVl48v2B9KwtEQIZM';
+
+export interface VerifiedFirebaseIdentity {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  displayName?: string;
+}
+
+/**
+ * Verifies a Firebase Auth ID token using Google Identity Toolkit (`accounts:lookup`)
+ * against this project's Firebase configuration (`localdrivers26`).
+ * Fails closed (returns null) for tampered, expired, wrong-project, or empty tokens.
+ */
+export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseIdentity | null> {
+  try {
+    if (!idToken || typeof idToken !== 'string') return null;
+    const trimmed = idToken.trim();
+    const parts = trimmed.split('.');
+    if (parts.length !== 3) return null;
+
+    // Quick structural & audience check before remote lookup
+    let payload: any = null;
+    try {
+      payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    } catch {
+      return null;
+    }
+    const expectedProjectId = cleanEnvValue(process.env.FIREBASE_PROJECT_ID) || cleanEnvValue(process.env.VITE_FIREBASE_PROJECT_ID) || 'localdrivers26';
+    if (payload?.aud && String(payload.aud) !== expectedProjectId) {
+      return null;
+    }
+    if (payload?.exp && typeof payload.exp === 'number' && payload.exp * 1000 < Date.now()) {
+      return null;
+    }
+
+    const apiKey =
+      cleanEnvValue(process.env.FIREBASE_WEB_API_KEY) ||
+      cleanEnvValue(process.env.VITE_FIREBASE_API_KEY) ||
+      DEFAULT_FIREBASE_WEB_API_KEY;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const resp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: trimmed }),
+          signal: controller.signal,
+        }
+      );
+
+      if (!resp.ok) {
+        return null;
+      }
+
+      const data: any = await resp.json();
+      const user = Array.isArray(data?.users) ? data.users[0] : null;
+      const email = user?.email ? String(user.email).trim().toLowerCase() : '';
+      if (!user || !email) {
+        return null;
+      }
+
+      return {
+        uid: String(user.localId || ''),
+        email,
+        emailVerified: Boolean(user.emailVerified),
+        displayName: user.displayName ? String(user.displayName) : undefined,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+

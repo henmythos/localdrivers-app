@@ -16,6 +16,7 @@ import { locationService, buildGoogleMapsLocationUrl, buildGoogleMapsDirectionsU
 import { billingService } from '../../services/billing';
 import { faresService, PlatformFares } from '../../services/fares';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../../utils/avatar';
 
 // Synthesize pleasant, loud attention chime for incoming customer dispatches using Web Audio API
 function playDispatchAlertSound() {
@@ -539,7 +540,8 @@ export const DriverDashboardPage: React.FC = () => {
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <img
-              src={driver.photo}
+              src={resolveDriverPhoto(driver.photo, driver.name)}
+              onError={(e) => handleDriverPhotoError(e, driver.name)}
               alt={driver.name}
               className="w-16 h-16 rounded-2xl object-cover border-2 border-slate-100 shadow-sm"
             />

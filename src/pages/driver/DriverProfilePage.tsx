@@ -8,6 +8,7 @@ import { Driver, DocumentItem } from '../../types';
 import { authService } from '../../services/auth';
 import { driversService } from '../../services/drivers';
 import { storageService } from '../../services/storage';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../../utils/avatar';
 
 export const DriverProfilePage: React.FC = () => {
   const navigate = useNavigate();
@@ -104,7 +105,8 @@ export const DriverProfilePage: React.FC = () => {
         <div className="flex items-center gap-4 mb-6 pb-6 border-b border-slate-100">
           <div className="relative">
             <img
-              src={driver.photo}
+              src={resolveDriverPhoto(driver.photo, driver.name)}
+              onError={(e) => handleDriverPhotoError(e, driver.name)}
               alt={driver.name}
               className="w-20 h-20 rounded-2xl object-cover border-2 border-slate-200 shadow"
             />

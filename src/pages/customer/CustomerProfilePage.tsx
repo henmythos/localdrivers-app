@@ -44,6 +44,7 @@ export const CustomerProfilePage: React.FC = () => {
           setProfile(res.customer);
           if (res.customer.phone) {
             setPhoneNumber(res.customer.phone);
+            localStorage.setItem('localdrivers_verified_customer_phone', res.customer.phone);
           }
         }
       }).catch(() => {});

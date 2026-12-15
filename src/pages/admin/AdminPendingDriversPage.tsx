@@ -10,6 +10,7 @@ import { Driver } from '../../types';
 import { driversService } from '../../services/drivers';
 import { dbService } from '../../services/database';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../../utils/avatar';
 
 export const AdminPendingDriversPage: React.FC = () => {
   const navigate = useNavigate();
@@ -162,7 +163,8 @@ export const AdminPendingDriversPage: React.FC = () => {
                 {/* Left Photo & Profile Info */}
                 <div className="flex items-start gap-4">
                   <img
-                    src={driver.photo || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400'}
+                    src={resolveDriverPhoto(driver.photo, driver.name)}
+                    onError={(e) => handleDriverPhotoError(e, driver.name)}
                     alt={driver.name}
                     className="w-20 h-20 rounded-2xl object-cover border-2 border-slate-100 shadow-sm shrink-0 cursor-pointer"
                     onClick={() => driver.photo && setLightboxImageUrl(driver.photo)}

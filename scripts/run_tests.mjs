@@ -1745,9 +1745,206 @@ async function main() {
     console.log(`[PASS] 57. Vercel Function Optimization: Verified ${apiFiles.length}/12 functions (Hobby plan compliant) and tested unified routers.`);
     passed++;
 
+    // 58. Customer Profile Phone Upsert Before Prior Sync & Retroactive Booking Binding
+    const freshCustEmail = `fresh_cust_${runId}@gmail.com`;
+    const freshCustPhone = '9848077665';
+    const freshBkgId = `LD-PRE-${Date.now()}`;
+    await db.execute({
+      sql: `INSERT INTO bookings (id, customer_name, customer_phone, driver_id, driver_name, service_title, pickup_location, destination_location, estimated_fare, status) VALUES (?, 'Guest Rider', ?, ?, 'OTP Test Driver', 'City Driver', 'Gachibowli', 'Hitech City', 399, 'Completed');`,
+      args: [freshBkgId, freshCustPhone, otpDriverId]
+    });
+
+    const upsertProfRes = createMockRes();
+    await custProfileHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { email: freshCustEmail, name: 'Fresh Google User', phone: freshCustPhone, city: 'Hyderabad' }
+    }, upsertProfRes);
+    if (upsertProfRes.statusCode !== 200 || !upsertProfRes.body?.success) {
+      throw new Error(`Customer profile POST upsert failed: ${JSON.stringify(upsertProfRes.body)}`);
+    }
+
+    const fetchUpsertedRes = createMockRes();
+    await custProfileHandler({
+      method: 'GET',
+      headers: {},
+      url: `/api/customers/profile?email=${encodeURIComponent(freshCustEmail)}`
+    }, fetchUpsertedRes);
+    if (
+      fetchUpsertedRes.statusCode !== 200 ||
+      fetchUpsertedRes.body?.customer?.phone !== freshCustPhone ||
+      fetchUpsertedRes.body?.customer?.totalBookings < 1
+    ) {
+      throw new Error(`Customer profile upsert/retroactive binding failed: ${JSON.stringify(fetchUpsertedRes.body)}`);
+    }
+
+    console.log(`[PASS] 58. Customer Profile Upsert: Saved phone before prior sync and bound historical booking ${freshBkgId}.`);
+    passed++;
+
+    // 59. Security Guard: Reject Forged/Unsigned Firebase ID Tokens on Admin Login, Driver Login & Register
+    const adminLoginHandler = await loadHandler('api/admin/login.ts');
+    const driverLoginHandler = await loadHandler('api/drivers/login.ts');
+    const forgedPayload = Buffer.from(JSON.stringify({ email: 'localdrivers.in@gmail.com', aud: 'localdrivers26', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');
+    const forgedJwt = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${forgedPayload}.forged_invalid_signature`;
+
+    const forgedAdminRes = createMockRes();
+    await adminLoginHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { firebaseToken: forgedJwt }
+    }, forgedAdminRes);
+    if (forgedAdminRes.statusCode !== 401) {
+      throw new Error(`Security flaw: Forged Firebase token was NOT rejected on admin login (HTTP ${forgedAdminRes.statusCode})`);
+    }
+
+    const forgedDriverRes = createMockRes();
+    await driverLoginHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { firebaseToken: forgedJwt }
+    }, forgedDriverRes);
+    if (forgedDriverRes.statusCode !== 401) {
+      throw new Error(`Security flaw: Forged Firebase token was NOT rejected on driver login (HTTP ${forgedDriverRes.statusCode})`);
+    }
+
+    const registerHandler = await loadHandler('api/drivers/register.ts');
+    const forgedRegRes = createMockRes();
+    await registerHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { name: 'Spoofer', phone: '9988776655', firebaseToken: forgedJwt }
+    }, forgedRegRes);
+    if (forgedRegRes.statusCode !== 401) {
+      throw new Error(`Security flaw: Forged Firebase token was NOT rejected on driver register (HTTP ${forgedRegRes.statusCode})`);
+    }
+
+    console.log(`[PASS] 59. Firebase Token Security: Rejected forged unsigned JWTs with HTTP 401 across Admin, Driver Login, and Driver Register.`);
+    passed++;
+
+    // 60. End-to-End Multi-User Workflow: Booking + Google Maps Pickup Link -> Accept -> OTP Start -> End PIN Complete -> Cash Hold -> Discovery Hide -> Settle
+    // Ensure driver is Approved, Online, and Unheld
+    const drvApproveHandler = await loadHandler('api/admin/approve.ts');
+    const prepApproveRes = createMockRes();
+    await drvApproveHandler({
+      method: 'POST',
+      headers: { 'authorization': `Bearer ${adminToken}`, 'content-type': 'application/json' },
+      body: { action: 'settle_commission', id: otpDriverId }
+    }, prepApproveRes);
+
+    const drvIndexHandler = await loadHandler('api/drivers/index.ts');
+    const prefRes = createMockRes();
+    await drvIndexHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { action: 'update_preferences', driverId: otpDriverId, livingArea: 'Kachiguda', outstationNoticeDays: 1 }
+    }, prefRes);
+    if (prefRes.statusCode !== 200 || prefRes.body?.livingArea !== 'Kachiguda') {
+      throw new Error(`Driver preferences update failed: ${JSON.stringify(prefRes.body)}`);
+    }
+
+    const goOnlineRes = createMockRes();
+    await drvIndexHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { driverId: otpDriverId, isOnline: true, latitude: 17.385, longitude: 78.4867 }
+    }, goOnlineRes);
+    if (goOnlineRes.statusCode !== 200 || !goOnlineRes.body?.isOnline) {
+      throw new Error(`Driver go online failed: ${JSON.stringify(goOnlineRes.body)}`);
+    }
+
+    // Create customer booking with pickup coordinates and Google Maps pickup link
+    const e2ePickupLat = 17.4319;
+    const e2ePickupLng = 78.4073;
+    const expectedMapUrl = `https://www.google.com/maps?q=${e2ePickupLat},${e2ePickupLng}`;
+    const e2eBookReq = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: {
+        driverId: otpDriverId,
+        driverName: 'OTP Test Driver',
+        driverPhone: '+91 98480 55443',
+        serviceType: 'City Driver',
+        serviceTitle: 'City Driver',
+        customerName: 'E2E Rider',
+        customerPhone: freshCustPhone,
+        customerEmail: freshCustEmail,
+        pickupLocation: 'Road No. 36, Jubilee Hills, Hyderabad',
+        pickupLocationCoords: { latitude: e2ePickupLat, longitude: e2ePickupLng, source: 'gps' },
+        pickupMapUrl: expectedMapUrl,
+        destinationLocation: 'Shamshabad Airport, Hyderabad',
+        destinationCoords: { latitude: 17.2403, longitude: 78.4294 },
+        estimatedFare: 400,
+        idempotencyKey: `e2e-idem-${runId}`
+      }
+    };
+    const e2eBookRes = createMockRes();
+    await bookingsHandler(e2eBookReq, e2eBookRes);
+    if (e2eBookRes.statusCode !== 201 || !e2eBookRes.body?.booking?.id || !e2eBookRes.body?.booking?.pickupOtp) {
+      throw new Error(`E2E booking create failed: ${JSON.stringify(e2eBookRes.body)}`);
+    }
+    const e2eBkg = e2eBookRes.body.booking;
+    if (e2eBkg.pickupMapUrl !== expectedMapUrl) {
+      throw new Error(`Expected pickupMapUrl ${expectedMapUrl}, got ${e2eBkg.pickupMapUrl}`);
+    }
+
+    // Driver Accepts booking
+    const e2eAcceptRes = createMockRes();
+    await bookingsHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { action: 'accept', bookingId: e2eBkg.id, driverId: otpDriverId }
+    }, e2eAcceptRes);
+    if (e2eAcceptRes.statusCode !== 200 || e2eAcceptRes.body?.status !== 'Accepted') {
+      throw new Error(`E2E driver accept failed: ${JSON.stringify(e2eAcceptRes.body)}`);
+    }
+
+    // Driver Starts Trip with Customer Virtual Pickup OTP
+    const e2eStartRes = createMockRes();
+    await bookingsHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { action: 'start', bookingId: e2eBkg.id, pickupOtp: e2eBkg.pickupOtp }
+    }, e2eStartRes);
+    if (e2eStartRes.statusCode !== 200 || e2eStartRes.body?.status !== 'In Progress' || !e2eStartRes.body?.endOtp) {
+      throw new Error(`E2E driver start with OTP failed: ${JSON.stringify(e2eStartRes.body)}`);
+    }
+
+    // Complete Trip with End PIN
+    const e2eCompleteRes = createMockRes();
+    await bookingsHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { action: 'complete', bookingId: e2eBkg.id, endOtp: e2eStartRes.body.endOtp, finalFare: 500 }
+    }, e2eCompleteRes);
+    if (e2eCompleteRes.statusCode !== 200 || e2eCompleteRes.body?.status !== 'Completed') {
+      throw new Error(`E2E complete trip failed: ${JSON.stringify(e2eCompleteRes.body)}`);
+    }
+
+    // Driver confirms Cash Collected -> Account placed on Hold until commission cleared
+    const e2eCashRes = createMockRes();
+    await bookingsHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: { action: 'confirm_cash', bookingId: e2eBkg.id }
+    }, e2eCashRes);
+    if (e2eCashRes.statusCode !== 200 || !e2eCashRes.body?.success) {
+      throw new Error(`E2E confirm_cash failed: ${JSON.stringify(e2eCashRes.body)}`);
+    }
+
+    // Verify driver on hold is hidden from public discovery
+    const publicListHeldRes = createMockRes();
+    await drvIndexHandler({ method: 'GET', url: '/api/drivers?status=Approved', query: { status: 'Approved' } }, publicListHeldRes);
+    const heldStillVisible = (publicListHeldRes.body?.drivers || []).some(d => d.id === otpDriverId);
+    if (heldStillVisible) {
+      throw new Error(`Driver on Hold (${otpDriverId}) was still returned in public Approved driver list`);
+    }
+
+    console.log(`[PASS] 60. Full E2E Ride Workflow: Book with Google Maps link -> Accept -> Pickup OTP Start -> End PIN Complete -> Cash Hold hides driver from public discovery.`);
+    passed++;
+
     // Clean up test records
-    await db.execute({ sql: `DELETE FROM bookings WHERE driver_id = ? OR customer_email = ?;`, args: [otpDriverId, testCustEmail] });
-    await db.execute({ sql: `DELETE FROM customers WHERE email = ?;`, args: [testCustEmail] });
+    await db.execute({ sql: `DELETE FROM bookings WHERE driver_id = ? OR customer_email = ? OR customer_email = ?;`, args: [otpDriverId, testCustEmail, freshCustEmail] });
+    await db.execute({ sql: `DELETE FROM customers WHERE email = ? OR email = ?;`, args: [testCustEmail, freshCustEmail] });
     await db.execute({ sql: `DELETE FROM drivers WHERE id = ?;`, args: [otpDriverId] });
   } catch (err) {
     console.error(`[FAIL] New feature verification failed:`, err.message || err);

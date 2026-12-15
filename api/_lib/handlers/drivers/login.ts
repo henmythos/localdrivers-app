@@ -1,5 +1,5 @@
 import { initDb } from '../../db.js';
-import { verifyPassword, hashPassword, generateToken, cleanEnvValue } from '../../auth.js';
+import { verifyPassword, hashPassword, generateToken, cleanEnvValue, verifyFirebaseIdToken } from '../../auth.js';
 
 export default async function handler(req: any, res: any) {
   const reqId = `lgn-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -31,26 +31,18 @@ export default async function handler(req: any, res: any) {
 
     const authToken = body.firebaseToken || body.idToken || body.clerkToken || clerkToken;
     if (authToken && typeof authToken === 'string') {
-      // Firebase / Google Sign-In flow for Driver Partners
+      // Firebase / Google Sign-In flow for Driver Partners (server-verified ID token)
       try {
-        let userEmail = '';
-        const parts = authToken.split('.');
-        if (parts.length >= 2) {
-          try {
-            const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8'));
-            if (payload && payload.email) {
-              userEmail = String(payload.email).trim().toLowerCase();
-            }
-          } catch {}
-        }
-
-        if (!userEmail) {
-          return res.status(400).json({
+        const verified = await verifyFirebaseIdToken(authToken);
+        if (!verified) {
+          return res.status(401).json({
             success: false,
-            error: 'No email address associated with this Google account.',
+            error: 'Google authentication failed: Invalid or expired session token. Please sign in again.',
             requestId: reqId,
           });
         }
+
+        const userEmail = verified.email;
 
         const driverRes = await db.execute({
           sql: `SELECT * FROM drivers WHERE LOWER(email) = ? ORDER BY updated_at DESC LIMIT 1;`,

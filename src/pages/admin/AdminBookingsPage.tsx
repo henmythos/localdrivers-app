@@ -60,22 +60,38 @@ export const AdminBookingsPage: React.FC = () => {
     return () => unsubscribe();
   }, []);
 
-  const handleReassign = (bookingId: string) => {
-    const updated = bookingsService.passToNextDriver(bookingId);
-    if (updated) {
-      setActionMsg(`Booking ${bookingId} re-assigned to ${updated.driverName} (#${updated.driverCode}).`);
-      setTimeout(() => setActionMsg(null), 4000);
-      load();
+  const handleReassign = async (bookingId: string) => {
+    const res = await bookingsService.passToNextDriverAsync(
+      bookingId,
+      'Administrator reassigned request to next available online driver'
+    );
+    if (res.success) {
+      setActionMsg(
+        res.reassigned
+          ? `Booking ${bookingId} reassigned to the next available online driver.`
+          : `No other online driver available; booking ${bookingId} was cancelled.`
+      );
+    } else {
+      const updated = bookingsService.passToNextDriver(bookingId);
+      setActionMsg(
+        updated
+          ? `Booking ${bookingId} re-assigned to ${updated.driverName} (#${updated.driverCode}).`
+          : `Could not reassign booking ${bookingId}: ${res.error || 'No online drivers available'}`
+      );
     }
+    setTimeout(() => setActionMsg(null), 4000);
+    await load();
   };
 
-  const handleUpdateStatus = (bookingId: string, status: BookingStatus) => {
-    const updated = bookingsService.updateStatus(bookingId, status);
-    if (updated) {
-      setActionMsg(`Booking ${bookingId} marked as ${status}.`);
-      setTimeout(() => setActionMsg(null), 4000);
-      load();
+  const handleUpdateStatus = async (bookingId: string, status: BookingStatus) => {
+    if (status === 'Cancelled') {
+      await bookingsService.cancelBookingAsync(bookingId, 'Cancelled by administrator', 'admin');
+    } else {
+      bookingsService.updateStatus(bookingId, status);
     }
+    setActionMsg(`Booking ${bookingId} marked as ${status}.`);
+    setTimeout(() => setActionMsg(null), 4000);
+    await load();
   };
 
   // Open correction modal

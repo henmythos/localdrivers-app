@@ -1,4 +1,4 @@
-import { generateAdminToken, cleanEnvValue, getAuthSecret } from '../../auth.js';
+import { generateAdminToken, cleanEnvValue, getAuthSecret, verifyFirebaseIdToken } from '../../auth.js';
 
 export default async function handler(req: any, res: any) {
   const reqId = `adm-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -23,42 +23,36 @@ export default async function handler(req: any, res: any) {
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
 
-    // 1. Firebase / Google Sign-In: Authorize localdrivers.in@gmail.com
+    // 1. Firebase / Google Sign-In: Cryptographically verify ID token and authorize localdrivers.in@gmail.com
     const authToken = body.firebaseToken || body.idToken || body.clerkToken;
     if (authToken && typeof authToken === 'string') {
-      try {
-        let authEmail = '';
-        const parts = authToken.split('.');
-        if (parts.length >= 2) {
-          try {
-            const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8'));
-            if (payload && payload.email) {
-              authEmail = String(payload.email).toLowerCase();
-            }
-          } catch {}
-        }
-
-        if (authEmail === 'localdrivers.in@gmail.com') {
-          const token = generateAdminToken('localdrivers.in@gmail.com');
-          return res.status(200).json({
-            success: true,
-            token,
-            admin: {
-              username: 'localdrivers.in@gmail.com',
-              role: 'ADMIN',
-            },
-            requestId: reqId,
-          });
-        } else if (authEmail) {
-          return res.status(403).json({
-            success: false,
-            error: 'Forbidden: Only localdrivers.in@gmail.com is authorized as Administrator.',
-            requestId: reqId,
-          });
-        }
-      } catch (authErr: any) {
-        console.error(`[Admin Auth Error ${reqId}]:`, authErr.message || authErr);
+      const verified = await verifyFirebaseIdToken(authToken);
+      if (!verified) {
+        return res.status(401).json({
+          success: false,
+          error: 'Invalid or expired Google authentication token. Please sign in again.',
+          requestId: reqId,
+        });
       }
+
+      if (verified.email === 'localdrivers.in@gmail.com') {
+        const token = generateAdminToken('localdrivers.in@gmail.com');
+        return res.status(200).json({
+          success: true,
+          token,
+          admin: {
+            username: 'localdrivers.in@gmail.com',
+            role: 'ADMIN',
+          },
+          requestId: reqId,
+        });
+      }
+
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden: Only localdrivers.in@gmail.com is authorized as Administrator.',
+        requestId: reqId,
+      });
     }
 
     const rawUser = body.username || body.userId || body.user || body.identifier || body.email || '';

@@ -10,6 +10,7 @@ import { Driver, DriverStatus } from '../../types';
 import { driversService } from '../../services/drivers';
 import { dbService } from '../../services/database';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../../utils/avatar';
 
 export const AdminDriversPage: React.FC = () => {
   const navigate = useNavigate();
@@ -256,7 +257,7 @@ export const AdminDriversPage: React.FC = () => {
                     <td className="p-4">
                       <div className="flex items-center gap-3">
                         <Link to={`/drivers/${driver.id}`} className="shrink-0 group">
-                          <img src={driver.photo} alt={driver.name} className="w-10 h-10 rounded-xl object-cover border border-slate-200 group-hover:border-brand-500 transition-colors" />
+                          <img src={resolveDriverPhoto(driver.photo, driver.name)} onError={(e) => handleDriverPhotoError(e, driver.name)} alt={driver.name} className="w-10 h-10 rounded-xl object-cover border border-slate-200 group-hover:border-brand-500 transition-colors" />
                         </Link>
                         <div>
                           <div className="flex items-center gap-1.5">
@@ -407,7 +408,8 @@ export const AdminDriversPage: React.FC = () => {
             <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-4">
               <div className="flex items-center gap-3">
                 <img
-                  src={selectedDriverForPayment.photo}
+                  src={resolveDriverPhoto(selectedDriverForPayment.photo, selectedDriverForPayment.name)}
+                  onError={(e) => handleDriverPhotoError(e, selectedDriverForPayment.name)}
                   alt={selectedDriverForPayment.name}
                   className="w-10 h-10 rounded-xl object-cover"
                 />
@@ -543,7 +545,8 @@ export const AdminDriversPage: React.FC = () => {
             <div className="flex items-start justify-between border-b border-slate-100 pb-4 mb-6">
               <div className="flex items-center gap-4">
                 <img
-                  src={selectedDriverForDocs.photo}
+                  src={resolveDriverPhoto(selectedDriverForDocs.photo, selectedDriverForDocs.name)}
+                  onError={(e) => handleDriverPhotoError(e, selectedDriverForDocs.name)}
                   alt={selectedDriverForDocs.name}
                   className="w-14 h-14 rounded-2xl object-cover border border-slate-200 shadow-sm"
                 />

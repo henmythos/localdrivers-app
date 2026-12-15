@@ -19,6 +19,7 @@ import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useAuth } from '../../context/AuthContext';
 import { GoogleAuthButton } from '../common/GoogleAuthButton';
 import { faresService } from '../../services/fares';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../../utils/avatar';
 
 interface BookingModalProps {
   driver: Driver;
@@ -423,7 +424,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         <div className="bg-gradient-to-r from-slate-900 to-brand-950 text-white p-4 sm:p-5 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <img
-              src={driver.photo}
+              src={resolveDriverPhoto(driver.photo, driver.name)}
+              onError={(e) => handleDriverPhotoError(e, driver.name)}
               alt={driver.name}
               className="w-12 h-12 rounded-xl object-cover border-2 border-brand-400/40"
             />

@@ -9,6 +9,7 @@ import { authService } from '../../services/auth';
 import { driversService } from '../../services/drivers';
 import { bookingsService } from '../../services/bookings';
 import { dbService } from '../../services/database';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../../utils/avatar';
 
 export const AdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
@@ -229,7 +230,7 @@ export const AdminDashboardPage: React.FC = () => {
                   title="View Driver Profile"
                 >
                   <div className="flex items-center gap-3">
-                    <img src={driver.photo} alt={driver.name} className="w-10 h-10 rounded-xl object-cover" />
+                    <img src={resolveDriverPhoto(driver.photo, driver.name)} onError={(e) => handleDriverPhotoError(e, driver.name)} alt={driver.name} className="w-10 h-10 rounded-xl object-cover" />
                     <div>
                       <div className="flex items-center gap-1.5">
                         <h4 className="font-bold text-slate-900 text-xs sm:text-sm group-hover:text-brand-600 transition-colors">{driver.name}</h4>
