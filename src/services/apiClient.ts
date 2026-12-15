@@ -43,7 +43,7 @@ export function getApiBaseUrl(): string {
     if (isCapacitorNative || isLocalhostApp) {
       return envUrl && typeof envUrl === 'string' && envUrl.trim()
         ? envUrl.trim().replace(/\/$/, '')
-        : 'https://localdrivers-app.vercel.app';
+        : 'https://localdrivers.in';
     }
   }
 
