@@ -15,11 +15,69 @@ export default async function handler(req: any, res: any) {
 
   const db = await initDb();
 
-  // POST: Driver Online/Offline Availability Toggle
+  // POST: Driver Online/Offline Availability Toggle OR Driving Preferences & Living Area Update
   if (req.method === 'POST') {
     try {
       const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-      const { driverId, isOnline, latitude, longitude } = body;
+      const { driverId, isOnline, latitude, longitude, action } = body;
+
+      // Update Driving Preferences, Living Area (Neighbourhood), and Outstation Advance Notice Days
+      if (action === 'update_preferences') {
+        if (!driverId) {
+          return res.status(400).json({ success: false, error: 'driverId is required.', requestId: reqId });
+        }
+
+        const existingRes = await db.execute({
+          sql: `SELECT id, area, living_area, services, vehicle_categories, outstation_notice_days FROM drivers WHERE id = ?;`,
+          args: [driverId],
+        });
+        if (existingRes.rows.length === 0) {
+          return res.status(404).json({ success: false, error: 'Driver record not found.', requestId: reqId });
+        }
+
+        const existing = existingRes.rows[0];
+        const nextLivingArea = body.livingArea || body.area ? String(body.livingArea || body.area).trim() : String(existing.living_area || existing.area || 'Hyderabad');
+        const nextNoticeDays = body.outstationNoticeDays !== undefined ? Math.max(0, Number(body.outstationNoticeDays) || 0) : Number(existing.outstation_notice_days || 1);
+        const nextServicesJson = Array.isArray(body.services) && body.services.length > 0
+          ? JSON.stringify(body.services)
+          : String(existing.services || '["City Driver"]');
+        const nextVehiclesJson = Array.isArray(body.vehicleCategories) && body.vehicleCategories.length > 0
+          ? JSON.stringify(body.vehicleCategories)
+          : String(existing.vehicle_categories || '["Manual","Automatic"]');
+
+        let prefSql = `
+          UPDATE drivers
+          SET living_area = ?,
+              area = ?,
+              outstation_notice_days = ?,
+              services = ?,
+              vehicle_categories = ?,
+              updated_at = CURRENT_TIMESTAMP
+        `;
+        const prefArgs: any[] = [nextLivingArea, nextLivingArea, nextNoticeDays, nextServicesJson, nextVehiclesJson];
+
+        if (latitude && longitude) {
+          prefSql += `, latitude = ?, longitude = ?, last_location_at = ?`;
+          prefArgs.push(Number(latitude), Number(longitude), new Date().toISOString());
+        }
+
+        prefSql += ` WHERE id = ?;`;
+        prefArgs.push(driverId);
+
+        await db.execute({ sql: prefSql, args: prefArgs });
+
+        return res.status(200).json({
+          success: true,
+          driverId,
+          livingArea: nextLivingArea,
+          area: nextLivingArea,
+          outstationNoticeDays: nextNoticeDays,
+          services: JSON.parse(nextServicesJson),
+          vehicleCategories: JSON.parse(nextVehiclesJson),
+          message: 'Driving preferences and living area updated successfully.',
+          requestId: reqId,
+        });
+      }
 
       if (!driverId || typeof isOnline !== 'boolean') {
         return res.status(400).json({
@@ -133,7 +191,8 @@ export default async function handler(req: any, res: any) {
           id, driver_code, name, phone, email, photo, rating, total_trips,
           experience_years, languages, services, vehicle_categories, status,
           is_online, is_hold, pending_commission_fee, starting_price,
-          distance_km, latitude, longitude, area, city, verification_badge,
+          distance_km, latitude, longitude, area, living_area, outstation_notice_days,
+          payment_link_url, upi_id, city, verification_badge,
           description, joined_date, current_work_status, active_booking_id,
           last_online_at, last_location_at
         FROM drivers

@@ -10,7 +10,7 @@ import { driversService } from '../services/drivers';
 import { dbService } from '../services/database';
 import { gpsService } from '../services/gps';
 import { locationService } from '../services/location';
-import { routingService, RouteResult } from '../services/routing';
+import { faresService, PlatformFares } from '../services/fares';
 import { DriverCard } from '../components/driver/DriverCard';
 import { BookingModal } from '../components/booking/BookingModal';
 import { LocationSearchInput } from '../components/booking/LocationSearchInput';
@@ -51,16 +51,23 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
   const [vehicleType, setVehicleType] = useState<string>('Sedan');
   const [transmission, setTransmission] = useState<'Manual' | 'Automatic'>('Manual');
   const [vehicleModel, setVehicleModel] = useState<string>('');
+  const [intermediateStops, setIntermediateStops] = useState<TripStop[]>([]);
+  const [liveFares, setLiveFares] = useState<PlatformFares>(() => faresService.getCachedFares());
+  const [isRefreshingDrivers, setIsRefreshingDrivers] = useState<boolean>(false);
 
   const [isGpsLoading, setIsGpsLoading] = useState<boolean>(false);
   const [gpsSuccessMessage, setGpsSuccessMessage] = useState<string | null>(null);
 
   const recommendedSectionRef = useRef<HTMLDivElement>(null);
 
-  // Load Drivers
+  // Load Drivers (Rule 4 Equal Visibility Rotation & Live Dynamic Fares)
   const loadData = async () => {
     try {
-      const liveDrivers = await driversService.getApprovedDriversAsync();
+      const [liveDrivers, fetchedFares] = await Promise.all([
+        driversService.getApprovedDriversAsync(),
+        faresService.getLiveFaresAsync().catch(() => faresService.getCachedFares()),
+      ]);
+      setLiveFares(fetchedFares);
       const sorted = driversService.filterDrivers(
         liveDrivers,
         {
@@ -69,7 +76,7 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
           maxDistance: 30,
           minExperience: 0,
           minRating: 0,
-          availableOnly: false,
+          availableOnly: true,
         },
         userLocation
       );
@@ -85,7 +92,7 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
           maxDistance: 30,
           minExperience: 0,
           minRating: 0,
-          availableOnly: false,
+          availableOnly: true,
         },
         userLocation
       );
@@ -93,6 +100,20 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleRefreshDrivers = async () => {
+    setIsRefreshingDrivers(true);
+    await loadData();
+    setIsRefreshingDrivers(false);
+  };
+
+  const handleAddPlannerStop = () => {
+    if (intermediateStops.length >= 4) return;
+    setIntermediateStops(prev => [
+      ...prev,
+      { id: `stop-${Date.now()}-${Math.floor(Math.random() * 1000)}`, address: '', latitude: 0, longitude: 0 },
+    ]);
   };
 
   useEffect(() => {
@@ -141,15 +162,18 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
     }
   };
 
-  // Filter Drivers According to Blueprint Core Rule:
+  // Filter Drivers According to Blueprint Core Rule & Rule 6 (hide any driver busy/on hold/assigned until job ends):
   // For 'city': Recommend drivers who are ready for daily hourly bookings (City Driver)
   // For 'outstation': Recommend drivers who are ready for outstation (Outstation Driver)
   const displayedDrivers = drivers.filter(d => {
+    if (!d.isOnline || d.isHold || d.currentWorkStatus === 'on_trip' || d.currentWorkStatus === 'assigned' || Boolean(d.activeBookingId)) {
+      return false;
+    }
     if (tripType === 'city' && !d.services.includes('City Driver')) return false;
     if (tripType === 'outstation' && !d.services.includes('Outstation Driver')) return false;
     if (activeFilterChip === 'top_rated') return d.rating >= 4.8;
     if (activeFilterChip === 'nearby') return d.distanceKm <= 5.0;
-    if (activeFilterChip === 'available') return d.isOnline && d.currentWorkStatus !== 'on_trip';
+    if (activeFilterChip === 'available') return d.isOnline && !d.isHold;
     return true;
   });
 
@@ -353,10 +377,10 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
               }`}>
                 <div className="text-xs">
                   <span className={`font-black text-sm ${tripType === 'city' ? 'text-amber-300' : 'text-brand-700'}`}>
-                    ₹200/hr
+                    ₹{liveFares.hourlyRate}/hr
                   </span>
                   <span className={`text-[10px] ml-1 ${tripType === 'city' ? 'text-sky-200' : 'text-slate-400'}`}>
-                    (Min 2 hrs = ₹400)
+                    (Min {liveFares.minimumHours} hrs = ₹{liveFares.hourlyRate * liveFares.minimumHours})
                   </span>
                 </div>
                 <span className={`text-[11px] font-extrabold flex items-center gap-1 ${
@@ -405,7 +429,7 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
               }`}>
                 <div className="text-xs">
                   <span className={`font-black text-sm ${tripType === 'outstation' ? 'text-amber-400' : 'text-indigo-700'}`}>
-                    ₹1,500/day
+                    ₹{liveFares.outstationRatePerDay.toLocaleString('en-IN')}/day
                   </span>
                   <span className={`text-[10px] ml-1 ${tripType === 'outstation' ? 'text-slate-400' : 'text-slate-400'}`}>
                     + Driver Allowance
@@ -438,7 +462,9 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
             {/* Fare badge */}
             <div className="px-3 py-1.5 rounded-2xl bg-amber-50 border border-amber-200 self-start sm:self-auto flex items-center gap-1.5">
               <span className="text-xs font-bold text-amber-900">
-                {tripType === 'city' ? 'Est. ₹200/hr (Min 2 hrs)' : 'Est. ₹1,500/day + Allowance'}
+                {tripType === 'city'
+                  ? `Est. ₹${liveFares.hourlyRate}/hr (Min ${liveFares.minimumHours} hrs)`
+                  : `Est. ₹${liveFares.outstationRatePerDay.toLocaleString('en-IN')}/day × ${outstationDays}d`}
               </span>
             </div>
           </div>
@@ -546,11 +572,50 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
               )}
             </div>
 
-            {/* Drop Location & Vehicle Details */}
+            {/* Drop / Multiple Stops & Vehicle Details */}
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 block">
-                {tripType === 'city' ? 'Drop Location' : 'Destination / Outstation City'}
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-slate-700">
+                  {tripType === 'city' ? 'Drop / Multiple Locations' : 'Destination / Multiple Locations'}
+                </label>
+                {intermediateStops.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={handleAddPlannerStop}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-brand-50 hover:bg-brand-100 border border-brand-200 text-brand-700 text-[10px] font-black transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add Stop</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Intermediate Stops List */}
+              {intermediateStops.map((stop, idx) => (
+                <div key={stop.id} className="flex items-center gap-1.5">
+                  <div className="flex-1">
+                    <LocationSearchInput
+                      label={`Stop ${idx + 1}`}
+                      value={stop.address}
+                      onChange={val => setIntermediateStops(prev => prev.map(s => (s.id === stop.id ? { ...s, address: val } : s)))}
+                      onSelectLocation={point => {
+                        setIntermediateStops(prev => prev.map(s => (s.id === stop.id ? { ...s, address: point.address, latitude: point.latitude, longitude: point.longitude } : s)));
+                      }}
+                      dotColor="amber"
+                      showQuickPicks={false}
+                      placeholder={`Intermediate stop ${idx + 1}...`}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIntermediateStops(prev => prev.filter(s => s.id !== stop.id))}
+                    className="p-2 text-slate-400 hover:text-red-600 rounded-xl bg-slate-50 border border-slate-200 shrink-0"
+                    title="Remove stop"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
 
               <LocationSearchInput
                 label="Drop-off Destination"
@@ -624,10 +689,12 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
           <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="text-xs text-slate-600">
               <span className="font-extrabold text-slate-900 block">
-                {tripType === 'city' ? 'City Hourly Fare: ₹200 / hr' : 'Outstation Fare: ₹1,500 / day'}
+                {tripType === 'city'
+                  ? `City Hourly Fare: ₹${liveFares.hourlyRate} / hr (Min ${liveFares.minimumHours} hrs = ₹${liveFares.hourlyRate * liveFares.minimumHours})`
+                  : `Outstation Fare: ₹${liveFares.outstationRatePerDay.toLocaleString('en-IN')} / day (Est. ${outstationDays}d = ₹${(liveFares.outstationRatePerDay * outstationDays).toLocaleString('en-IN')})`}
               </span>
               <span className="text-[11px] text-slate-500">
-                Zero surge pricing • Cash payment directly to driver after ride completion
+                Zero surge pricing • Pay cash directly to driver after ride completion
               </span>
             </div>
 
@@ -708,13 +775,25 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
               </p>
             </div>
 
-            <Link
-              to="/find-drivers"
-              className="text-xs font-bold text-brand-600 hover:underline flex items-center gap-1 self-start sm:self-auto"
-            >
-              <span>View All Drivers ({drivers.length})</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </Link>
+            <div className="flex items-center gap-3 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={handleRefreshDrivers}
+                disabled={isRefreshingDrivers}
+                className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                title="Refresh driver positions (Equal visibility rotation)"
+              >
+                <RotateCcw className={`w-3.5 h-3.5 text-brand-600 ${isRefreshingDrivers ? 'animate-spin' : ''}`} />
+                <span>Rotate Order</span>
+              </button>
+              <Link
+                to="/find-drivers"
+                className="text-xs font-bold text-brand-600 hover:underline flex items-center gap-1"
+              >
+                <span>View All ({drivers.length})</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
           </div>
 
           {/* FILTER CHIPS */}
@@ -793,7 +872,9 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
                     <div>
                       <span className="text-[10px] text-slate-400 font-bold uppercase block">Starting Rate</span>
                       <span className="text-lg font-black text-slate-900">
-                        {tripType === 'city' ? `₹${driver.startingPrice || 200}/hr` : '₹1,500/day'}
+                        {tripType === 'city'
+                          ? `₹${liveFares.hourlyRate}/hr`
+                          : `₹${liveFares.outstationRatePerDay.toLocaleString('en-IN')}/day`}
                       </span>
                     </div>
 
@@ -849,6 +930,8 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
           initialUserLocation={userLocation}
           initialPickup={pickupLocation}
           initialDrop={dropLocation}
+          initialStops={intermediateStops}
+          initialDays={tripType === 'outstation' ? outstationDays : undefined}
           initialPickupCoords={pickupCoords}
           initialDropCoords={dropCoords}
           initialVehicleType={vehicleType}

@@ -10,13 +10,17 @@ import { dbService } from '../../services/database';
 import { authService } from '../../services/auth';
 import { bookingsService } from '../../services/bookings';
 import { DEFAULT_ADMIN_PRICING_CONFIG } from '../../services/billing';
+import { faresService } from '../../services/fares';
 
 export const AdminServicesPage: React.FC = () => {
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState<'services' | 'billing_policy'>('services');
   const [services, setServices] = useState<ServiceCategory[]>([]);
-  const [pricingConfig, setPricingConfig] = useState<AdminPricingConfig>(DEFAULT_ADMIN_PRICING_CONFIG);
+  const [pricingConfig, setPricingConfig] = useState<AdminPricingConfig>(() => ({
+    ...DEFAULT_ADMIN_PRICING_CONFIG,
+    ...faresService.getCachedFares(),
+  }));
   const [editingService, setEditingService] = useState<ServiceCategory | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -32,11 +36,19 @@ export const AdminServicesPage: React.FC = () => {
       return;
     }
     setServices(dbService.getServices());
-    setPricingConfig(bookingsService.getPricingConfig());
+    setPricingConfig({
+      ...bookingsService.getPricingConfig(),
+      commissionPercent: faresService.getCachedFares().commissionPercent,
+      adminUpiId: faresService.getCachedFares().adminUpiId,
+    });
   };
 
   useEffect(() => {
     loadData();
+    faresService.getLiveFaresAsync().then((live) => {
+      setPricingConfig(prev => ({ ...prev, ...live }));
+      setServices(dbService.getServices());
+    }).catch(() => {});
     const unsubscribe = dbService.subscribe(() => {
       loadData();
     });
@@ -54,23 +66,44 @@ export const AdminServicesPage: React.FC = () => {
     );
   };
 
-  const handleSaveService = (service: ServiceCategory) => {
+  const syncServiceCategoriesToLiveApi = async (list: ServiceCategory[]) => {
+    const citySrv = list.find(s => s.title === 'City Driver');
+    const outSrv = list.find(s => s.title === 'Outstation Driver');
+    const updates: Partial<AdminPricingConfig> = {};
+    if (citySrv) {
+      updates.hourlyRate = Number(citySrv.startingPrice) || pricingConfig.hourlyRate;
+      updates.minimumHours = Number(citySrv.minimumHours) || pricingConfig.minimumHours;
+      updates.nightAllowance = Number(citySrv.nightAllowance) || pricingConfig.nightAllowance;
+    }
+    if (outSrv) {
+      updates.outstationRatePerDay = Number(outSrv.startingPrice) || pricingConfig.outstationRatePerDay;
+      if (outSrv.outstationPerKmRate) {
+        updates.outstationExtraKmRate = Number(outSrv.outstationPerKmRate);
+      }
+    }
+    await faresService.updateLiveFaresAsync({ ...pricingConfig, ...updates });
+  };
+
+  const handleSaveService = async (service: ServiceCategory) => {
     dbService.updateServiceCategory(service);
-    showToast(`Updated pricing & rates for ${service.title}`);
+    await syncServiceCategoriesToLiveApi(services.map(s => (s.id === service.id ? service : s)));
+    showToast(`Saved ${service.title} & synced live across whole app!`);
     if (editingService?.id === service.id) {
       setEditingService(null);
     }
   };
 
-  const handleSaveAll = () => {
+  const handleSaveAll = async () => {
     services.forEach(s => dbService.updateServiceCategory(s));
-    showToast('All site-wide hourly charges & rates saved successfully!');
+    await syncServiceCategoriesToLiveApi(services);
+    showToast('All site-wide hourly & outstation charges synced live to server!');
   };
 
-  const handleResetDefaults = () => {
+  const handleResetDefaults = async () => {
     if (window.confirm('Are you sure you want to reset all service pricing to standard factory defaults?')) {
       const reset = dbService.resetServicesToDefaults();
       setServices(reset);
+      await faresService.updateLiveFaresAsync(DEFAULT_ADMIN_PRICING_CONFIG);
       showToast('Reset all services to default factory rate cards');
     }
   };
@@ -79,15 +112,21 @@ export const AdminServicesPage: React.FC = () => {
     setPricingConfig(prev => ({ ...prev, [field]: value }));
   };
 
-  const handleSavePricingConfig = () => {
+  const handleSavePricingConfig = async () => {
     bookingsService.updatePricingConfig(pricingConfig);
-    showToast('Updated global trip timer and hourly billing policy.');
+    const res = await faresService.updateLiveFaresAsync(pricingConfig);
+    if (res.success) {
+      showToast('Global fare prices saved to server — live immediately across whole app!');
+    } else {
+      showToast(res.error || 'Saved locally (admin server sync notice).');
+    }
   };
 
-  const handleResetPricingConfig = () => {
+  const handleResetPricingConfig = async () => {
     if (window.confirm('Reset trip timer and hourly billing rules to standard defaults?')) {
       const def = bookingsService.updatePricingConfig(DEFAULT_ADMIN_PRICING_CONFIG);
-      setPricingConfig(def);
+      setPricingConfig({ ...def, commissionPercent: 10, adminUpiId: 'localdrivers.in@okaxis' });
+      await faresService.updateLiveFaresAsync({ ...def, commissionPercent: 10, adminUpiId: 'localdrivers.in@okaxis' });
       showToast('Reset trip pricing rules to standard defaults.');
     }
   };
@@ -822,6 +861,41 @@ export const AdminServicesPage: React.FC = () => {
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-10 py-2 text-xs font-black text-slate-900 focus:outline-none focus:border-brand-500"
               />
               <span className="absolute right-3 top-2 text-xs font-black text-slate-400">min</span>
+            </div>
+          </div>
+
+          {/* Platform Commission % & Default UPI ID */}
+          <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+            <div>
+              <label className="text-xs font-extrabold text-slate-900 block">Platform Commission %</label>
+              <span className="text-[11px] text-slate-500">Deducted per completed driver job (Standard 10%)</span>
+            </div>
+            <div className="relative w-36">
+              <input
+                type="number"
+                min="1"
+                max="50"
+                value={pricingConfig.commissionPercent ?? 10}
+                onChange={(e) => handleUpdatePricingConfigField('commissionPercent', Number(e.target.value))}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-8 py-2 text-xs font-black text-slate-900 focus:outline-none focus:border-brand-500"
+              />
+              <span className="absolute right-3 top-2 text-xs font-black text-slate-400">%</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <div>
+              <label className="text-xs font-extrabold text-slate-900 block">Default Admin UPI ID</label>
+              <span className="text-[11px] text-slate-500">Shown on Driver Hold cards unless custom UPI is set</span>
+            </div>
+            <div className="w-48">
+              <input
+                type="text"
+                value={pricingConfig.adminUpiId ?? 'localdrivers.in@okaxis'}
+                onChange={(e) => handleUpdatePricingConfigField('adminUpiId', e.target.value)}
+                placeholder="localdrivers.in@okaxis"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-brand-500"
+              />
             </div>
           </div>
         </div>

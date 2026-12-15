@@ -6,13 +6,15 @@ import {
   CheckCircle2, XCircle, LogOut, AlertTriangle, CreditCard, ExternalLink, RefreshCw,
   Phone, Lock, Car, MessageSquare, Play, Square, Compass, X, Bell, Volume2
 } from 'lucide-react';
-import { Driver, Booking } from '../../types';
+import { Driver, Booking, ServiceType } from '../../types';
 import { authService } from '../../services/auth';
 import { driversService } from '../../services/drivers';
 import { bookingsService, parseUtcTimestampMs } from '../../services/bookings';
 import { dbService } from '../../services/database';
 import { gpsService } from '../../services/gps';
+import { locationService } from '../../services/location';
 import { billingService } from '../../services/billing';
+import { faresService, PlatformFares } from '../../services/fares';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 
 // Synthesize pleasant, loud attention chime for incoming customer dispatches using Web Audio API
@@ -135,6 +137,12 @@ export const DriverDashboardPage: React.FC = () => {
   const [availabilityError, setAvailabilityError] = useState<string | null>(null);
   const [availabilitySuccessMsg, setAvailabilitySuccessMsg] = useState<string | null>(null);
   const [isTogglingAvailability, setIsTogglingAvailability] = useState<boolean>(false);
+  const [liveFares, setLiveFares] = useState<PlatformFares>(() => faresService.getCachedFares());
+  const [prefLivingArea, setPrefLivingArea] = useState<string>('');
+  const [prefNoticeDays, setPrefNoticeDays] = useState<number>(1);
+  const [prefServices, setPrefServices] = useState<ServiceType[]>(['City Driver']);
+  const [isSavingPrefs, setIsSavingPrefs] = useState<boolean>(false);
+  const [isFetchingPrefGps, setIsFetchingPrefGps] = useState<boolean>(false);
 
   const loadData = async () => {
     const state = authService.getAuthState();
@@ -144,6 +152,9 @@ export const DriverDashboardPage: React.FC = () => {
     }
     const currentDriver = driversService.getDriverById(state.driver.id) || state.driver;
     setDriver(currentDriver);
+    setPrefLivingArea(prev => prev || currentDriver.livingArea || currentDriver.area || 'Hyderabad');
+    setPrefNoticeDays(currentDriver.outstationNoticeDays ?? 1);
+    setPrefServices(currentDriver.services?.length ? currentDriver.services : ['City Driver']);
 
     // Initial local read for fast instant render
     const local = bookingsService.getDriverBookings(currentDriver.id);
@@ -151,13 +162,18 @@ export const DriverDashboardPage: React.FC = () => {
 
     // Live authoritative fetch from server
     try {
-      const [freshDriver, freshBookings] = await Promise.all([
+      const [freshDriver, freshBookings, fetchedFares] = await Promise.all([
         driversService.getDriverByIdAsync(state.driver.id).catch(() => null),
-        bookingsService.getDriverBookingsAsync(currentDriver.id).catch(() => null)
+        bookingsService.getDriverBookingsAsync(currentDriver.id).catch(() => null),
+        faresService.getLiveFaresAsync().catch(() => faresService.getCachedFares()),
       ]);
+      setLiveFares(fetchedFares);
 
       if (freshDriver) {
         setDriver(freshDriver);
+        setPrefLivingArea(freshDriver.livingArea || freshDriver.area || 'Hyderabad');
+        setPrefNoticeDays(freshDriver.outstationNoticeDays ?? 1);
+        if (freshDriver.services?.length) setPrefServices(freshDriver.services);
       }
 
       if (freshBookings && Array.isArray(freshBookings)) {
@@ -463,14 +479,51 @@ export const DriverDashboardPage: React.FC = () => {
     }
   };
 
-  const handlePayCommission = () => {
-    const updated = driversService.payCommissionFee(driver.id, pendingFee || 50);
-    if (updated) {
-      setDriver(updated);
-      setPaymentSuccessMsg('Payment Received. Platform fee settled. Your profile is now Active and Online for customer search.');
-      setTimeout(() => setPaymentSuccessMsg(null), 5000);
-      loadData();
+  const handleFetchPrefLivingGps = async () => {
+    setIsFetchingPrefGps(true);
+    try {
+      const geo = await gpsService.captureEventLocation('Manual Refresh');
+      if (geo.source === 'gps') {
+        const resolved = await locationService.reverseGeocode(geo.latitude, geo.longitude);
+        const areaName = resolved?.area || resolved?.address?.split(',')[0] || 'Hyderabad';
+        setPrefLivingArea(areaName);
+        if (driver) {
+          await driversService.updatePreferencesAsync(driver.id, {
+            livingArea: areaName,
+            latitude: geo.latitude,
+            longitude: geo.longitude,
+          });
+          setAvailabilitySuccessMsg(`Home living area updated to "${areaName}".`);
+          setTimeout(() => setAvailabilitySuccessMsg(null), 4000);
+        }
+      }
+    } finally {
+      setIsFetchingPrefGps(false);
     }
+  };
+
+  const handleSaveDriverPreferences = async () => {
+    if (!driver) return;
+    setIsSavingPrefs(true);
+    const res = await driversService.updatePreferencesAsync(driver.id, {
+      livingArea: prefLivingArea.trim() || 'Hyderabad',
+      services: prefServices,
+      outstationNoticeDays: prefNoticeDays,
+    });
+    setIsSavingPrefs(false);
+    if (res.success) {
+      setAvailabilitySuccessMsg('Driving preferences, living area & outstation notice saved!');
+      setTimeout(() => setAvailabilitySuccessMsg(null), 4000);
+      loadData();
+    } else {
+      setAvailabilityError(res.error || 'Could not update preferences.');
+    }
+  };
+
+  const handleTogglePrefService = (srv: ServiceType) => {
+    setPrefServices(prev =>
+      prev.includes(srv) ? (prev.length > 1 ? prev.filter(s => s !== srv) : prev) : [...prev, srv]
+    );
   };
 
   const handleLogout = () => {
@@ -562,57 +615,167 @@ export const DriverDashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* PLATFORM FEE PAYMENT DUE CARD */}
-      {isHold && (
-        <div className="bg-white rounded-3xl p-6 shadow-md border-2 border-amber-400/80 mb-8 relative overflow-hidden">
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0 border border-amber-300">
-                <AlertTriangle className="w-6 h-6 stroke-[2.2]" />
-              </div>
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black uppercase tracking-wider">
-                  <span>Action Required • Account Paused</span>
-                </div>
-                <h3 className="text-lg sm:text-xl font-black text-slate-900 leading-tight">
-                  Outstanding Platform Fee: ₹{pendingFee || 50}
-                </h3>
-                <p className="text-xs text-slate-600 max-w-xl leading-relaxed font-medium">
-                  Your driver profile is paused for customer discovery. Settle your last trip platform fee to reactivate your online status and resume receiving automated ride dispatches.
-                </p>
+      {/* PLATFORM FEE PAYMENT DUE CARD (Admin Custom Payment Link & UPI ID — Hold lifted by Admin on verification) */}
+      {isHold && (() => {
+        const dueAmount = pendingFee > 0 ? pendingFee : 50;
+        const effectiveUpiId = driver.upiId || liveFares.adminUpiId || 'localdrivers.in@okaxis';
+        const customLink = driver.paymentLinkUrl;
+        const upiDeepLink = `upi://pay?pa=${encodeURIComponent(effectiveUpiId)}&pn=LocalDrivers%20Platform&am=${dueAmount}&cu=INR&tn=Driver%20${encodeURIComponent(driver.driverCode || driver.id)}%20Commission`;
+        const waProofUrl = `https://wa.me/918500274288?text=${encodeURIComponent(`Hello Admin, I (${driver.name}, Code #${driver.driverCode}) have paid ₹${dueAmount} 10% platform commission to ${effectiveUpiId}. Please verify & lift hold on my profile.`)}`;
 
-                {/* Secure UPI Payment Link */}
-                <div className="mt-2 bg-slate-50 border border-slate-200 p-2.5 rounded-xl font-mono text-[11px] text-slate-700 flex items-center gap-2 max-w-md overflow-x-auto">
-                  <ExternalLink className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-                  <span className="truncate font-semibold">
-                    {driver.paymentLinkUrl || `https://pay.localdrivers.in/upi?amount=${pendingFee || 50}&driver=${driver.driverCode || driver.id}`}
-                  </span>
+        return (
+          <div className="bg-white rounded-3xl p-6 shadow-md border-2 border-amber-400/80 mb-8 relative overflow-hidden">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0 border border-amber-300">
+                  <AlertTriangle className="w-6 h-6 stroke-[2.2]" />
                 </div>
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black uppercase tracking-wider">
+                    <span>Auto-Hold Active • 10% Commission Pending</span>
+                  </div>
+                  <h3 className="text-lg sm:text-xl font-black text-slate-900 leading-tight">
+                    Outstanding 10% Platform Fee: ₹{dueAmount}
+                  </h3>
+                  <p className="text-xs text-slate-600 max-w-xl leading-relaxed font-medium">
+                    After each completed ride, your profile enters auto-hold until your 10% platform commission is paid and approved by Admin so you can go Online for your next booking.
+                  </p>
+
+                  {/* Admin UPI ID & Custom Payment Link */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <div className="bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-[11px] font-mono font-bold text-slate-800">
+                      Admin UPI ID: <span className="text-brand-700">{effectiveUpiId}</span>
+                    </div>
+                    {customLink && (
+                      <a
+                        href={customLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="bg-brand-50 border border-brand-200 px-3 py-1.5 rounded-xl font-mono text-[11px] text-brand-700 font-bold inline-flex items-center gap-1.5 hover:bg-brand-100 transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span>Open Admin Payment Link</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch gap-2.5 w-full md:w-auto shrink-0">
+                <a
+                  href={upiDeepLink}
+                  className="px-5 py-3.5 bg-brand-600 hover:bg-brand-700 text-white font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
+                >
+                  <CreditCard className="w-4 h-4 text-white" />
+                  Pay ₹{dueAmount} via UPI
+                </a>
+
+                <a
+                  href={waProofUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  Send Proof to Admin
+                </a>
+
+                <button
+                  onClick={() => loadData()}
+                  className="px-4 py-3.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2"
+                  title="Refresh after Admin approves payment"
+                >
+                  <RefreshCw className="w-4 h-4 text-emerald-400" />
+                  Check Approval
+                </button>
               </div>
             </div>
+          </div>
+        );
+      })()}
 
-            <div className="flex flex-col sm:flex-row items-stretch gap-2.5 w-full md:w-auto shrink-0">
-              {/* OPEN UPI APP OR PAYMENT LINK */}
-              <a
-                href={`upi://pay?pa=8500274288@upi&pn=Localdrivers%20Hyderabad&am=${pendingFee || 50}&cu=INR&tn=Driver%20${driver.driverCode || driver.id}%20Platform%20Fee`}
-                className="px-5 py-3.5 bg-brand-600 hover:bg-brand-700 text-white font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
-              >
-                <CreditCard className="w-4 h-4 text-white" />
-                Pay via UPI App (₹{pendingFee || 50})
-              </a>
+      {/* DRIVING PREFERENCES, HOME LIVING AREA & OUTSTATION ADVANCE NOTICE (Blueprint Box 6) */}
+      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-soft mb-8 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="font-black text-slate-900 text-base">Driving Preferences & Home Living Area</h3>
+            <p className="text-[11px] text-slate-500">
+              Set your Hyderabad neighbourhood for faster nearby bookings (exact address stays private) and outstation advance notice.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleSaveDriverPreferences}
+            disabled={isSavingPrefs}
+            className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors disabled:opacity-60 self-start sm:self-auto"
+          >
+            {isSavingPrefs ? 'Saving...' : 'Save Preferences'}
+          </button>
+        </div>
 
-              {/* VERIFY & UNHOLD PROFILE */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-bold text-slate-700">Living Area (e.g. Kachiguda, Attapur)</label>
               <button
-                onClick={handlePayCommission}
-                className="px-5 py-3.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2"
+                type="button"
+                onClick={handleFetchPrefLivingGps}
+                disabled={isFetchingPrefGps}
+                className="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full flex items-center gap-1"
               >
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                Verify Payment & Go Online
+                <Compass className={`w-3 h-3 ${isFetchingPrefGps ? 'animate-spin' : ''}`} />
+                <span>{isFetchingPrefGps ? 'Detecting...' : 'Fetch GPS'}</span>
               </button>
+            </div>
+            <input
+              type="text"
+              value={prefLivingArea}
+              onChange={e => setPrefLivingArea(e.target.value)}
+              placeholder="Attapur / Kachiguda / Secunderabad"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-900"
+            />
+          </div>
+
+          <div>
+            <label className="text-[11px] font-bold text-slate-700 block mb-1">
+              Ready for Outstation Orders Before ___ Days?
+            </label>
+            <select
+              value={prefNoticeDays}
+              onChange={e => setPrefNoticeDays(Number(e.target.value))}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 bg-white"
+            >
+              <option value={0}>Same Day (Instant Outstation Ready)</option>
+              <option value={1}>1 Day in Advance</option>
+              <option value={2}>2 Days in Advance</option>
+              <option value={3}>3 Days in Advance</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-bold text-slate-700 block mb-1">Driving Services</label>
+            <div className="flex flex-wrap gap-1.5">
+              {(['City Driver', 'Outstation Driver', 'Monthly Driver', 'Personal Driver'] as ServiceType[]).map(srv => {
+                const active = prefServices.includes(srv);
+                return (
+                  <button
+                    key={srv}
+                    type="button"
+                    onClick={() => handleTogglePrefService(srv)}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
+                      active
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {srv.replace(' Driver', '')}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
-      )}
+      </div>
 
       {/* Driver Performance Stats Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
@@ -920,13 +1083,18 @@ export const DriverDashboardPage: React.FC = () => {
 
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-1">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono font-bold text-xs text-brand-700 bg-brand-50 px-2 py-0.5 rounded-lg border border-brand-200">
                           {req.id}
                         </span>
-                        <span className="text-xs font-extrabold text-slate-800">
-                          {req.serviceTitle}
+                        <span className="text-xs font-extrabold text-slate-800 bg-slate-100 px-2 py-0.5 rounded-lg">
+                          Job: {req.serviceTitle}
                         </span>
+                        {(req.vehicleType || req.vehicleModel) && (
+                          <span className="text-xs font-bold text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-lg border border-indigo-200">
+                            Car: {req.vehicleType || 'Sedan'}{req.vehicleModel ? ` (${req.vehicleModel})` : ''}
+                          </span>
+                        )}
                       </div>
                       <h3 className="text-xl font-black text-slate-900 mt-1">{req.customerName}</h3>
                     </div>

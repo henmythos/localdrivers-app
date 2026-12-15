@@ -28,7 +28,12 @@ export const AdminDashboardPage: React.FC = () => {
     } catch {
       setDrivers(driversService.getAllDrivers());
     }
-    setBookings(bookingsService.getAllBookings());
+    try {
+      const liveBookings = await bookingsService.getAllBookingsAsync();
+      setBookings(liveBookings);
+    } catch {
+      setBookings(bookingsService.getAllBookings());
+    }
   };
 
   useEffect(() => {

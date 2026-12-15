@@ -260,11 +260,17 @@ export default async function handler(req: any, res: any) {
       distanceKm: Number(row.distance_km) || 2.5,
       latitude: Number(row.latitude) || 17.4126,
       longitude: Number(row.longitude) || 78.4071,
-      area: String(row.area || 'Hyderabad'),
+      area: String(row.living_area || row.area || 'Hyderabad'),
+      livingArea: String(row.living_area || row.area || 'Hyderabad'),
+      outstationNoticeDays: Number(row.outstation_notice_days) || 1,
+      paymentLinkUrl: String(row.payment_link_url || ''),
+      upiId: String(row.upi_id || ''),
       city: String(row.city || 'Hyderabad'),
       verificationBadge: Boolean(row.verification_badge),
       description: String(row.description || ''),
       joinedDate: String(row.joined_date || ''),
+      currentWorkStatus: String(row.current_work_status || (Boolean(row.is_online) ? 'available' : 'offline')),
+      activeBookingId: row.active_booking_id ? String(row.active_booking_id) : undefined,
       documents,
     };
 

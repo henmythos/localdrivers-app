@@ -264,21 +264,42 @@ export default async function handler(req: any, res: any) {
         const totalHoursExact = elapsedSeconds / 3600;
         const daysElapsed = Math.floor(elapsedSeconds / 86400);
 
+        // Read live authoritative platform fare configuration from app_settings
+        let configuredHourly = 200;
+        let configuredMinHours = 2;
+        let configuredDaily24h = 2000;
+        let configuredOutstationDay = 2200;
+        let configuredDiscountPct = 10;
+        let configuredCommissionPct = 10;
+        try {
+          const settingsRes = await db.execute(`SELECT key, value FROM app_settings;`);
+          const map: Record<string, string> = {};
+          for (const r of settingsRes.rows) {
+            map[String(r.key)] = String(r.value);
+          }
+          if (map['hourly_rate']) configuredHourly = Number(map['hourly_rate']) || 200;
+          if (map['minimum_hours']) configuredMinHours = Number(map['minimum_hours']) || 2;
+          if (map['daily_rate_24h']) configuredDaily24h = Number(map['daily_rate_24h']) || 2000;
+          if (map['outstation_rate_per_day']) configuredOutstationDay = Number(map['outstation_rate_per_day']) || 2200;
+          if (map['multi_day_discount_percent']) configuredDiscountPct = Number(map['multi_day_discount_percent']) || 10;
+          if (map['commission_percent']) configuredCommissionPct = Number(map['commission_percent']) || 10;
+        } catch {}
+
         // Billing calculation adhering to configured pricing policy
         const estimatedFare = Number(booking.estimated_fare) || 299;
         const serviceTitle = String(booking.service_title || 'City Driver');
-        const baseHourlyRate = estimatedFare > 2000 ? 250 : 200;
-        const minimumHours = serviceTitle === 'Outstation Driver' ? 12 : 2;
+        const baseHourlyRate = estimatedFare > 2000 ? Math.max(250, configuredHourly) : configuredHourly;
+        const minimumHours = serviceTitle === 'Outstation Driver' ? 12 : configuredMinHours;
         const billableHours = Math.max(minimumHours, Math.ceil(totalHoursExact));
 
         let finalFare = estimatedFare;
         if (daysElapsed >= 1) {
-          const dailyRate = serviceTitle === 'Outstation Driver' ? 2200 : 2000;
+          const dailyRate = serviceTitle === 'Outstation Driver' ? configuredOutstationDay : configuredDaily24h;
           const dailyBase = daysElapsed * dailyRate;
           const remainingHours = Math.max(0, billableHours - daysElapsed * 24);
           let timeCharge = dailyBase + (remainingHours * baseHourlyRate);
-          if (daysElapsed >= 2) {
-            timeCharge = Math.round(timeCharge * 0.9); // 10% multi-day discount
+          if (daysElapsed >= 2 && configuredDiscountPct > 0) {
+            timeCharge = Math.round(timeCharge * (1 - configuredDiscountPct / 100));
           }
           finalFare = Math.max(estimatedFare, timeCharge);
         } else if (billableHours > minimumHours) {
@@ -286,8 +307,8 @@ export default async function handler(req: any, res: any) {
           finalFare = Math.max(estimatedFare, calculatedCharge);
         }
 
-        // 10% Platform Commission Fee (Blueprint Admin Rule)
-        const commissionFee = Math.round(finalFare * 0.10);
+        // Platform Commission Fee (default 10%, configurable by Admin)
+        const commissionFee = Math.round(finalFare * (configuredCommissionPct / 100));
 
         await db.execute({
           sql: `
@@ -689,7 +710,7 @@ export default async function handler(req: any, res: any) {
       // Validate driver eligibility and perform atomic reservation
       const cleanDriverCode = String(driverId).replace(/^#/, '');
       const driverCheck = await db.execute({
-        sql: `SELECT id, name, phone, photo, driver_code, status, is_hold, is_online, current_work_status FROM drivers WHERE id = ? OR driver_code = ? OR driver_code = ? LIMIT 1`,
+        sql: `SELECT id, name, phone, photo, driver_code, area, living_area, status, is_hold, is_online, current_work_status FROM drivers WHERE id = ? OR driver_code = ? OR driver_code = ? LIMIT 1`,
         args: [driverId, driverId, cleanDriverCode],
       });
 
@@ -762,11 +783,13 @@ export default async function handler(req: any, res: any) {
       const vehicleModel = String(body.vehicleModel || otherDetails.vehicleModel || '');
       const cleanCustomerEmail = customerEmail ? String(customerEmail).trim().toLowerCase() : '';
       const cleanCustomerId = customerId ? String(customerId).trim() : '';
+      const driverLivingArea = String(driverRow.living_area || driverRow.area || 'Hyderabad');
 
       const dataJson = JSON.stringify({
         ...(otherDetails || {}),
         customerEmail: cleanCustomerEmail || undefined,
         customerId: cleanCustomerId || undefined,
+        driverLivingArea,
         pickupOtp,
         endOtp,
         vehicleType,
@@ -871,6 +894,7 @@ export default async function handler(req: any, res: any) {
         driverPhone: String(driverRow.phone),
         driverPhoto: String(driverRow.photo || ''),
         driverCode: canonicalDriverCode,
+        driverLivingArea,
         serviceTitle: serviceTitle || 'City Driver',
         status: 'Pending',
         pickupLocation,

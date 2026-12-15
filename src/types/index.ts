@@ -87,6 +87,8 @@ export interface AdminPricingConfig {
   nightAllowance: number; // e.g., ₹300
   reminderIntervalMinutes: number; // e.g., 60 mins
   locationFreshnessMinutes: number; // e.g., 30 mins
+  commissionPercent?: number; // e.g., 10%
+  adminUpiId?: string; // Default platform UPI ID
 }
 
 export interface Driver {
@@ -152,6 +154,7 @@ export interface Booking {
   driverName: string;
   driverPhoto: string;
   driverPhone: string;
+  driverLivingArea?: string;
   serviceTitle: ServiceType;
   customerName: string;
   customerPhone: string;

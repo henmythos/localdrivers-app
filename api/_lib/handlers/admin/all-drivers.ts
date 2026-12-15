@@ -109,7 +109,8 @@ export default async function handler(req: any, res: any) {
         id, driver_code, name, phone, email, photo, rating, total_trips,
         experience_years, languages, services, vehicle_categories, status,
         is_online, is_hold, pending_commission_fee, starting_price,
-        distance_km, latitude, longitude, area, city, verification_badge,
+        distance_km, latitude, longitude, area, living_area, outstation_notice_days,
+        payment_link_url, upi_id, city, verification_badge,
         description, joined_date, created_at,
         current_work_status, active_booking_id, last_online_at
       FROM drivers
@@ -205,7 +206,11 @@ export default async function handler(req: any, res: any) {
         distanceKm: Number(row.distance_km) || 2.5,
         latitude: Number(row.latitude) || 17.4126,
         longitude: Number(row.longitude) || 78.4071,
-        area: String(row.area || 'Hyderabad'),
+        area: String(row.living_area || row.area || 'Hyderabad'),
+        livingArea: String(row.living_area || row.area || 'Hyderabad'),
+        outstationNoticeDays: Number(row.outstation_notice_days) || 1,
+        paymentLinkUrl: String(row.payment_link_url || ''),
+        upiId: String(row.upi_id || ''),
         city: String(row.city || 'Hyderabad'),
         verificationBadge: Boolean(row.verification_badge),
         documents,

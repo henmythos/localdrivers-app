@@ -22,6 +22,7 @@ export const AdminDriversPage: React.FC = () => {
   const [selectedDriverForPayment, setSelectedDriverForPayment] = useState<Driver | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<number>(50);
   const [paymentUrl, setPaymentUrl] = useState<string>('');
+  const [paymentUpiId, setPaymentUpiId] = useState<string>('localdrivers.in@okaxis');
   const [putOnHold, setPutOnHold] = useState<boolean>(true);
   const [selectedDriverForDocs, setSelectedDriverForDocs] = useState<Driver | null>(null);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
@@ -53,6 +54,7 @@ export const AdminDriversPage: React.FC = () => {
   const handleOpenPaymentModal = (driver: Driver) => {
     setSelectedDriverForPayment(driver);
     setPaymentAmount(driver.pendingCommissionFee || 50);
+    setPaymentUpiId(driver.upiId || localStorage.getItem('localdrivers_admin_upi_id') || 'localdrivers.in@okaxis');
     setPaymentUrl(
       driver.paymentLinkUrl || 
       `https://pay.localdrivers.in/upi?amount=${driver.pendingCommissionFee || 50}&driver=${driver.driverCode || driver.id}`
@@ -60,18 +62,30 @@ export const AdminDriversPage: React.FC = () => {
     setPutOnHold(driver.isHold || driver.status === 'Hold' || driver.status === 'Payment Due' || true);
   };
 
-  const handleSavePaymentLink = (e: React.FormEvent) => {
+  const handleSavePaymentLink = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDriverForPayment) return;
 
-    dbService.updateDriverProfile(selectedDriverForPayment.id, {
-      pendingCommissionFee: paymentAmount,
-      paymentLinkUrl: paymentUrl,
-      isHold: putOnHold,
-      status: putOnHold ? 'Payment Due' : selectedDriverForPayment.status,
-    });
+    const ok = await driversService.setPaymentDetailsAsync(
+      selectedDriverForPayment.id,
+      paymentUrl,
+      paymentUpiId,
+      paymentAmount,
+      putOnHold
+    );
 
-    setActionMsg(`Saved custom payment link & ₹${paymentAmount} fee for ${selectedDriverForPayment.name}. Reflected on driver dashboard.`);
+    if (ok) {
+      setActionMsg(`Saved custom UPI (${paymentUpiId}), payment link & ₹${paymentAmount} fee to ${selectedDriverForPayment.name}'s Dashboard.`);
+    } else {
+      dbService.updateDriverProfile(selectedDriverForPayment.id, {
+        pendingCommissionFee: paymentAmount,
+        paymentLinkUrl: paymentUrl,
+        upiId: paymentUpiId,
+        isHold: putOnHold,
+        status: putOnHold ? 'Payment Due' : selectedDriverForPayment.status,
+      });
+      setActionMsg(`Updated local payment details for ${selectedDriverForPayment.name}.`);
+    }
     setSelectedDriverForPayment(null);
     loadDrivers();
     setTimeout(() => setActionMsg(null), 5000);
@@ -80,9 +94,9 @@ export const AdminDriversPage: React.FC = () => {
   const handleToggleHold = async (driver: Driver) => {
     const isCurrentlyHold = driver.isHold || driver.status === 'Hold' || driver.status === 'Payment Due';
     if (isCurrentlyHold) {
-      driversService.payCommissionFee(driver.id, driver.pendingCommissionFee || 50);
+      await driversService.settleCommissionAsync(driver.id);
       await driversService.toggleHoldAsync(driver.id, false);
-      setActionMsg(`Released ${driver.name}'s profile. Driver is now active online in customer search.`);
+      setActionMsg(`Commission payment approved & hold lifted for ${driver.name}. Driver can now receive new bookings.`);
     } else {
       await driversService.toggleHoldAsync(driver.id, true);
       setActionMsg(`Paused ${driver.name}'s profile on Hold. Driver is hidden from customer search.`);
@@ -425,6 +439,20 @@ export const AdminDriversPage: React.FC = () => {
                   value={paymentAmount}
                   onChange={(e) => setPaymentAmount(Number(e.target.value))}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-black text-slate-900 focus:outline-none focus:border-brand-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-extrabold text-slate-700 block mb-1">
+                  Admin UPI ID (Direct Payment)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={paymentUpiId}
+                  onChange={(e) => setPaymentUpiId(e.target.value)}
+                  placeholder="e.g. localdrivers.in@okaxis"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-800 focus:outline-none focus:border-brand-500"
                 />
               </div>
 

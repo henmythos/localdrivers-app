@@ -101,10 +101,27 @@ export default async function handler(req: any, res: any) {
 
     // 3. ACTION: SET CUSTOM PAYMENT LINK OR UPI ID FOR COMMISSION COLLECTION
     if (action === 'set_payment_details') {
-      const { paymentLinkUrl, upiId } = body;
+      const { paymentLinkUrl, upiId, pendingCommissionFee, isHold: setHoldFlag } = body;
+      const fields: string[] = ['payment_link_url = ?', 'upi_id = ?', 'updated_at = CURRENT_TIMESTAMP'];
+      const args: any[] = [
+        paymentLinkUrl ? String(paymentLinkUrl).trim() : null,
+        upiId ? String(upiId).trim() : null,
+      ];
+
+      if (pendingCommissionFee !== undefined) {
+        fields.push('pending_commission_fee = ?');
+        args.push(Math.max(0, Number(pendingCommissionFee) || 0));
+      }
+      if (typeof setHoldFlag === 'boolean') {
+        fields.push('is_hold = ?');
+        args.push(setHoldFlag ? 1 : 0);
+      }
+
+      args.push(canonicalDriverId);
+
       await db.execute({
-        sql: `UPDATE drivers SET payment_link_url = ?, upi_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
-        args: [paymentLinkUrl ? String(paymentLinkUrl).trim() : null, upiId ? String(upiId).trim() : null, canonicalDriverId],
+        sql: `UPDATE drivers SET ${fields.join(', ')} WHERE id = ?;`,
+        args,
       });
 
       return res.status(200).json({
@@ -112,6 +129,8 @@ export default async function handler(req: any, res: any) {
         driverId: canonicalDriverId,
         paymentLinkUrl,
         upiId,
+        pendingCommissionFee: pendingCommissionFee !== undefined ? Math.max(0, Number(pendingCommissionFee) || 0) : undefined,
+        isHold: typeof setHoldFlag === 'boolean' ? setHoldFlag : undefined,
         message: `Payment collection link/UPI saved for driver ${driverName}.`,
         requestId: reqId,
       });

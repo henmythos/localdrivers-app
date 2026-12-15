@@ -151,7 +151,7 @@ public class NativeGoogleAuthPlugin extends Plugin {
     }
 
     @ActivityCallback
-    private void handleLegacySignInResult(PluginCall call, ActivityResult result) {
+    public void handleLegacySignInResult(PluginCall call, ActivityResult result) {
         if (call == null) {
             return;
         }

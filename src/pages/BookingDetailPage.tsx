@@ -436,8 +436,8 @@ export const BookingDetailPage: React.FC = () => {
         </div>
       )}
 
-      {/* END TRIP VIRTUAL PIN CARD (PDF Rule: 6-digit numeric PIN) */}
-      {isTripActive && (
+      {/* END TRIP VIRTUAL PIN CARD (Visible once Driver Confirms Job or Trip is Active) */}
+      {(booking.status === 'Accepted' || booking.status === 'Driver Arriving' || isTripActive) && (
         <div className="bg-gradient-to-r from-emerald-600 to-teal-700 text-white rounded-3xl p-6 shadow-xl mb-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
@@ -445,9 +445,11 @@ export const BookingDetailPage: React.FC = () => {
                 <Lock className="w-3.5 h-3.5" />
                 <span>End Trip Virtual PIN (Step 2 Completion)</span>
               </div>
-              <h3 className="text-lg font-black">Your Confidential End PIN</h3>
+              <h3 className="text-lg font-black">Your Confidential 6-Digit End PIN</h3>
               <p className="text-xs text-emerald-100 mt-1 max-w-md">
-                When your journey and waiting time are finished, share this 6-digit PIN with your driver to complete the ride and generate your final bill.
+                {isTripActive
+                  ? 'When your journey and waiting time are finished, share this 6-digit PIN with your driver to stop the timer and generate the final cash bill.'
+                  : 'Keep this PIN confidential until your ride is completely finished. Share it with your driver only to close the job.'}
               </p>
             </div>
             <div className="bg-white/10 backdrop-blur-md border border-white/20 p-4 rounded-2xl text-center shrink-0">
@@ -640,7 +642,9 @@ export const BookingDetailPage: React.FC = () => {
                 <h4 className="font-bold text-slate-900 text-base">{booking.driverName}</h4>
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">Verified Professional Driver</p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Verified Driver • Coming from <strong className="text-slate-700">{booking.driverLivingArea || 'Hyderabad'}</strong>
+              </p>
               {booking.status === 'Pending' ? (
                 <div className="mt-1.5 flex flex-col gap-1">
                   <span className="text-[11px] font-mono font-bold text-amber-900 bg-amber-50 px-2.5 py-1 rounded-xl border border-amber-200/80 inline-flex items-center gap-1.5 self-start">
@@ -736,10 +740,24 @@ export const BookingDetailPage: React.FC = () => {
             </div>
 
             <div className="pt-2 border-t border-slate-200 flex justify-between items-center text-sm font-black">
-              <span className="text-slate-900">Total Final Fare:</span>
-              <span className="text-xl text-emerald-700">₹{booking.finalFare || liveBilling.totalEstimatedOrFinal}</span>
+              <span className="text-slate-900">Total Final Fare (Pay by Cash):</span>
+              <span className="text-2xl text-emerald-700">₹{booking.finalFare || liveBilling.totalEstimatedOrFinal}</span>
             </div>
           </div>
+
+          {booking.cashCollected ? (
+            <div className="mt-4 p-3.5 rounded-2xl bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-black flex items-center justify-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+              <span>Payment Completed • Ride Over. Thank you for riding with LocalDrivers!</span>
+            </div>
+          ) : (
+            <div className="mt-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Please pay <strong>₹{booking.finalFare || liveBilling.totalEstimatedOrFinal}</strong> in cash directly to <strong>{booking.driverName}</strong>. Screen updates automatically once driver confirms cash received.
+              </span>
+            </div>
+          )}
 
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
             <span className="text-[11px] text-slate-500">
@@ -785,9 +803,9 @@ export const BookingDetailPage: React.FC = () => {
             </div>
 
             <div className="text-center shrink-0">
-              <h3 className="text-lg font-black text-slate-900">End Driver Service?</h3>
+              <h3 className="text-lg font-black text-slate-900">End Service via Driver End PIN</h3>
               <p className="text-xs text-slate-500 mt-1">
-                This will finalize the trip timer and calculate the final bill.
+                Share your 6-digit End PIN <strong className="font-mono text-emerald-700">{booking.endOtp || '------'}</strong> with your driver so both screens lock the exact same final bill.
               </p>
             </div>
 

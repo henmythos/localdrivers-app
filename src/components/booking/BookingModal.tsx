@@ -18,6 +18,7 @@ import { LocationSearchInput } from './LocationSearchInput';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useAuth } from '../../context/AuthContext';
 import { GoogleAuthButton } from '../common/GoogleAuthButton';
+import { faresService } from '../../services/fares';
 
 interface BookingModalProps {
   driver: Driver;
@@ -25,6 +26,8 @@ interface BookingModalProps {
   initialUserLocation?: UserLocation;
   initialPickup?: string;
   initialDrop?: string;
+  initialStops?: TripStop[];
+  initialDays?: number;
   initialPickupCoords?: { latitude: number; longitude: number };
   initialDropCoords?: { latitude: number; longitude: number };
   initialVehicleType?: string;
@@ -42,6 +45,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   initialUserLocation,
   initialPickup,
   initialDrop,
+  initialStops,
+  initialDays,
   initialPickupCoords,
   initialDropCoords,
   initialVehicleType,
@@ -119,8 +124,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   );
 
   // Intermediate Stops & Return Trip
-  const [intermediateStops, setIntermediateStops] = useState<TripStop[]>([]);
+  const [intermediateStops, setIntermediateStops] = useState<TripStop[]>(() => initialStops || []);
   const [isReturnTrip, setIsReturnTrip] = useState(false);
+  const [, setLiveFaresVersion] = useState(0);
+
+  useEffect(() => {
+    faresService.getLiveFaresAsync().then(() => setLiveFaresVersion(v => v + 1)).catch(() => {});
+  }, []);
 
   // Map Interaction State
   const [activePinSelection, setActivePinSelection] = useState<'pickup' | 'destination' | 'none' | string>('none');
@@ -322,15 +332,16 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const totalDrivingHours = Number((totalDrivingMins / 60).toFixed(1));
 
   const effectiveWaitingHours = isReturnTrip ? waitingHours : 0;
+  const outstationMinHours = initialDays && initialDays > 1 ? initialDays * 24 : 12;
   const expectedTotalDurationHours = Math.max(
-    selectedService === 'Outstation Driver' ? 12 : 2,
+    selectedService === 'Outstation Driver' ? outstationMinHours : (adminConfig.minimumHours || 2),
     Number((totalDrivingHours + effectiveWaitingHours).toFixed(1))
   );
 
   const estimatedFareResult = billingService.calculateEstimatedFare({
     serviceType: selectedService,
-    hourlyRate: driver.startingPrice || adminConfig.hourlyRate,
-    minimumHours: selectedService === 'Outstation Driver' ? 12 : (serviceConfig?.minimumHours || adminConfig.minimumHours),
+    hourlyRate: adminConfig.hourlyRate || driver.startingPrice || 200,
+    minimumHours: selectedService === 'Outstation Driver' ? outstationMinHours : (adminConfig.minimumHours || serviceConfig?.minimumHours || 2),
     partialHourRule: adminConfig.partialHourRule,
     dailyRate24h: adminConfig.dailyRate24h,
     multiDayDiscountPercent: adminConfig.multiDayDiscountPercent,

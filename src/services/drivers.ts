@@ -294,7 +294,7 @@ export const driversService = {
       if (filters.searchQuery.trim()) {
         const query = filters.searchQuery.toLowerCase();
         const matchesName = driver.name.toLowerCase().includes(query);
-        const matchesArea = driver.area.toLowerCase().includes(query);
+        const matchesArea = (driver.livingArea || driver.area || '').toLowerCase().includes(query);
         const matchesCity = driver.city.toLowerCase().includes(query);
         const matchesCode = (driver.driverCode || '').toLowerCase().includes(query);
         if (!matchesName && !matchesArea && !matchesCity && !matchesCode) return false;
@@ -316,14 +316,49 @@ export const driversService = {
         return false;
       }
 
-      if (filters.availableOnly && (!driver.isOnline || driver.isHold || driver.currentWorkStatus === 'on_trip' || driver.currentWorkStatus === 'assigned')) {
+      if (filters.availableOnly && (!driver.isOnline || driver.isHold || driver.currentWorkStatus === 'on_trip' || driver.currentWorkStatus === 'assigned' || Boolean(driver.activeBookingId))) {
         return false;
       }
 
       return true;
     });
 
-    return filtered.sort((a, b) => a.distanceKm - b.distanceKm);
+    // Preserve backend Fisher-Yates equal-visibility rotation (PDF Rule 4)
+    return filtered;
+  },
+
+  // Update Approved Driver Preferences, Living Area & Outstation Notice Days on Server
+  async updatePreferencesAsync(
+    driverId: string,
+    updates: {
+      livingArea?: string;
+      services?: string[];
+      vehicleCategories?: string[];
+      outstationNoticeDays?: number;
+      latitude?: number;
+      longitude?: number;
+    }
+  ): Promise<{ success: boolean; error?: string }> {
+    const res = await apiClient.post<{ success: boolean; error?: string }>(
+      '/api/drivers',
+      {
+        action: 'update_preferences',
+        driverId,
+        ...updates,
+      },
+      { fallbackErrorMessage: 'Failed to save driving preferences to server.' }
+    );
+
+    if (res.success && res.data?.success) {
+      dbService.updateDriverProfile(driverId, {
+        ...(updates.livingArea ? { livingArea: updates.livingArea, area: updates.livingArea } : {}),
+        ...(updates.services ? { services: updates.services as any } : {}),
+        ...(updates.vehicleCategories ? { vehicleCategories: updates.vehicleCategories as any } : {}),
+        ...(updates.outstationNoticeDays !== undefined ? { outstationNoticeDays: updates.outstationNoticeDays } : {}),
+      });
+      return { success: true };
+    }
+    return { success: false, error: res.error || res.data?.error };
   },
 
   // Admin actions (synchronous fallback)
@@ -382,10 +417,16 @@ export const driversService = {
     return false;
   },
 
-  async setPaymentDetailsAsync(id: string, paymentLinkUrl?: string, upiId?: string): Promise<boolean> {
+  async setPaymentDetailsAsync(
+    id: string,
+    paymentLinkUrl?: string,
+    upiId?: string,
+    pendingCommissionFee?: number,
+    isHold?: boolean
+  ): Promise<boolean> {
     const res = await apiClient.post<{ success: boolean; message?: string }>(
       '/api/admin/approve',
-      { driverId: id, action: 'set_payment_details', paymentLinkUrl, upiId },
+      { driverId: id, action: 'set_payment_details', paymentLinkUrl, upiId, pendingCommissionFee, isHold },
       {
         headers: authService.getAdminAuthHeaders(),
         fallbackErrorMessage: 'Failed to set payment details on server.',
@@ -393,7 +434,12 @@ export const driversService = {
     );
 
     if (res.success) {
-      dbService.updateDriverProfile(id, { paymentLinkUrl, upiId });
+      dbService.updateDriverProfile(id, {
+        paymentLinkUrl,
+        upiId,
+        ...(pendingCommissionFee !== undefined ? { pendingCommissionFee } : {}),
+        ...(typeof isHold === 'boolean' ? { isHold } : {}),
+      });
       return true;
     }
     return false;

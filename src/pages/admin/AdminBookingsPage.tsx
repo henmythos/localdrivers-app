@@ -45,8 +45,13 @@ export const AdminBookingsPage: React.FC = () => {
   const [correctionReason, setCorrectionReason] = useState<string>('');
   const [correctionError, setCorrectionError] = useState<string | null>(null);
 
-  const load = () => {
-    setBookings(bookingsService.getAllBookings());
+  const load = async () => {
+    try {
+      const live = await bookingsService.getAllBookingsAsync();
+      setBookings(live);
+    } catch {
+      setBookings(bookingsService.getAllBookings());
+    }
   };
 
   useEffect(() => {

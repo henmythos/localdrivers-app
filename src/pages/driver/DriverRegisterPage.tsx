@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { User, Phone, MapPin, Briefcase, Globe, Car, ShieldCheck, CheckCircle2, ArrowRight, Camera, FileText, Lock, UploadCloud, Loader2, MessageSquare, Mail, AlertTriangle, LogOut, Clock } from 'lucide-react';
+import { User, Phone, MapPin, Briefcase, Globe, Car, ShieldCheck, CheckCircle2, ArrowRight, Camera, FileText, Lock, UploadCloud, Loader2, MessageSquare, Mail, AlertTriangle, LogOut, Clock, Navigation } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { GoogleAuthButton } from '../../components/common/GoogleAuthButton';
 import { driversService } from '../../services/drivers';
 import { authService } from '../../services/auth';
+import { gpsService } from '../../services/gps';
+import { locationService } from '../../services/location';
 import { CameraCaptureModal } from '../../components/driver/CameraCaptureModal';
 import { compressFileToDataUrl, compressDataUrl } from '../../utils/imageCompressor';
 
@@ -161,6 +163,23 @@ export const DriverRegisterPage: React.FC = () => {
   };
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isFetchingLivingGps, setIsFetchingLivingGps] = useState(false);
+
+  const handleFetchLivingAreaGps = async () => {
+    setIsFetchingLivingGps(true);
+    try {
+      const geo = await gpsService.captureEventLocation('Manual Refresh');
+      if (geo.source === 'gps') {
+        const resolved = await locationService.reverseGeocode(geo.latitude, geo.longitude);
+        const areaName = resolved?.area || resolved?.address?.split(',')[0] || 'Hyderabad';
+        setFormData(prev => ({ ...prev, livingArea: areaName, area: areaName }));
+      } else {
+        setError(geo.address || 'Could not detect GPS area. Please select or type your neighbourhood.');
+      }
+    } finally {
+      setIsFetchingLivingGps(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -642,9 +661,20 @@ export const DriverRegisterPage: React.FC = () => {
 
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Home Living Area / Neighbourhood (Hyderabad) *
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Home Living Area / Neighbourhood (Hyderabad) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleFetchLivingAreaGps}
+                    disabled={isFetchingLivingGps}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-black transition-colors cursor-pointer"
+                  >
+                    <Navigation className={`w-3 h-3 text-emerald-600 ${isFetchingLivingGps ? 'animate-spin' : ''}`} />
+                    <span>{isFetchingLivingGps ? 'Detecting...' : 'Fetch Home Area (GPS)'}</span>
+                  </button>
+                </div>
                 <div className="relative mb-2">
                   <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                   <input
