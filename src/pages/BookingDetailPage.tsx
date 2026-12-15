@@ -85,10 +85,10 @@ export const BookingDetailPage: React.FC = () => {
       return;
     }
 
-    // 3. Google signed-in customer email matches booking customerEmail
-    const signedInEmail = user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase();
-    const bookingEmail = targetBooking.customerEmail?.trim().toLowerCase();
-    if (signedInEmail && bookingEmail && signedInEmail === bookingEmail) {
+    // 3. Verified Phone OTP customer matches booking customerPhone
+    const signedInPhone10 = (user?.phoneDigits10 || user?.phoneNumber || '').replace(/\D/g, '').slice(-10);
+    const bookingPhone10 = (targetBooking.customerPhone || '').replace(/\D/g, '').slice(-10);
+    if (signedInPhone10 && bookingPhone10 && signedInPhone10 === bookingPhone10) {
       setIsAuthorized(true);
       return;
     }

@@ -6,14 +6,14 @@ import {
   LogOut, Edit3, Save, RefreshCw, Star 
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { GoogleAuthButton } from '../../components/common/GoogleAuthButton';
+import { PhoneOtpAuthBox } from '../../components/common/PhoneOtpAuthBox';
 import { customerService } from '../../services/customer';
 import { bookingsService } from '../../services/bookings';
 import { CustomerProfile, Booking } from '../../types';
 
 export const CustomerProfilePage: React.FC = () => {
   const navigate = useNavigate();
-  const { user, isSignedIn, isLoaded, signOut } = useAuth();
+  const { user, isSignedIn, isLoaded, getToken, signOut } = useAuth();
 
   const [profile, setProfile] = useState<CustomerProfile | null>(null);
   const [recentBookings, setRecentBookings] = useState<Booking[]>([]);
@@ -27,37 +27,33 @@ export const CustomerProfilePage: React.FC = () => {
   useEffect(() => {
     if (!isLoaded) return;
 
-    const email = user?.primaryEmailAddress?.emailAddress?.toLowerCase();
-    const storedPhone = localStorage.getItem('localdrivers_verified_customer_phone') || '';
+    const verifiedPhone = user?.phoneDigits10 || '';
+    const storedPhone = verifiedPhone || localStorage.getItem('localdrivers_verified_customer_phone') || '';
     if (storedPhone) setPhoneNumber(storedPhone);
 
-    if (isSignedIn && email) {
-      // Sync customer profile with backend
-      customerService.syncCustomerProfileAsync({
-        email,
-        name: user?.fullName || user?.firstName || 'Customer',
-        phone: storedPhone || user?.primaryPhoneNumber?.phoneNumber || '',
-        avatarUrl: user?.imageUrl || '',
-        clerkId: user?.id || '',
-      }).then(res => {
-        if (res.customer) {
-          setProfile(res.customer);
-          if (res.customer.phone) {
-            setPhoneNumber(res.customer.phone);
-            localStorage.setItem('localdrivers_verified_customer_phone', res.customer.phone);
+    if (isSignedIn && verifiedPhone) {
+      localStorage.setItem('localdrivers_verified_customer_phone', verifiedPhone);
+      // Sync customer profile with backend using Firebase Phone ID token
+      getToken().then(token => {
+        customerService.syncCustomerProfileAsync({
+          phone: verifiedPhone,
+          name: user?.fullName || user?.firstName || 'Customer',
+          email: user?.email || undefined,
+          avatarUrl: user?.imageUrl || '',
+          firebaseUid: user?.uid || '',
+        }, token).then(res => {
+          if (res.customer) {
+            setProfile(res.customer);
+            if (res.customer.phone) {
+              setPhoneNumber(res.customer.phone);
+              localStorage.setItem('localdrivers_verified_customer_phone', res.customer.phone);
+            }
           }
-        }
+        }).catch(() => {});
       }).catch(() => {});
 
-      // Fetch bookings linked to this email
-      bookingsService.getBookingsByCustomerEmailAsync(email).then(bkgs => {
-        if (bkgs && bkgs.length > 0) {
-          setRecentBookings(bkgs);
-        } else if (storedPhone) {
-          bookingsService.getBookingsByCustomerPhoneAsync(storedPhone).then(pbkgs => {
-            setRecentBookings(pbkgs || []);
-          });
-        }
+      bookingsService.getBookingsByCustomerPhoneAsync(verifiedPhone).then(pbkgs => {
+        setRecentBookings(pbkgs || []);
       }).finally(() => {
         setIsLoading(false);
       });
@@ -77,22 +73,22 @@ export const CustomerProfilePage: React.FC = () => {
 
   const handleSavePhone = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = phoneNumber.replace(/\D/g, '').slice(-10);
+    const verifiedPhone = user?.phoneDigits10 || '';
+    const clean = (verifiedPhone || phoneNumber).replace(/\D/g, '').slice(-10);
     if (clean.length < 10) {
-      alert('Please enter a valid 10-digit mobile number');
+      alert('Please verify a valid 10-digit mobile number via OTP');
       return;
     }
 
     setIsSaving(true);
     setSaveSuccess(false);
 
-    const email = user?.primaryEmailAddress?.emailAddress || profile?.email || '';
-    if (email) {
-      await customerService.updateCustomerProfileAsync({
-        email,
-        phone: clean,
-      });
-    }
+    const token = await getToken();
+    await customerService.updateCustomerProfileAsync({
+      phone: clean,
+      email: profile?.email || user?.email || '',
+      name: profile?.name || user?.fullName || undefined,
+    }, token);
 
     localStorage.setItem('localdrivers_verified_customer_phone', clean);
     setIsSaving(false);
@@ -121,11 +117,12 @@ export const CustomerProfilePage: React.FC = () => {
           </div>
           <h1 className="text-2xl font-black text-slate-900 mb-2">Customer Profile</h1>
           <p className="text-xs text-slate-500 mb-6">
-            Sign in with Google to maintain your customer profile, view live trip receipts, and quickly book drivers.
+            Verify your mobile number via SMS OTP to maintain your customer profile, view live trip receipts, and quickly book drivers.
           </p>
 
-          <GoogleAuthButton
-            label="Continue with Google"
+          <PhoneOtpAuthBox
+            label="Send OTP to Mobile"
+            verifyLabel="Verify & Open Profile"
             redirectUrl="/customer/profile"
           />
 
@@ -139,8 +136,9 @@ export const CustomerProfilePage: React.FC = () => {
     );
   }
 
-  const email = user?.primaryEmailAddress?.emailAddress || profile?.email || '';
-  const displayName = user?.fullName || profile?.name || 'Customer';
+  const verifiedPhone10 = user?.phoneDigits10 || (user?.phoneNumber || profile?.phone || '').replace(/\D/g, '').slice(-10);
+  const email = profile?.email || user?.email || '';
+  const displayName = profile?.name || user?.fullName || 'Customer';
   const avatar = user?.imageUrl || profile?.avatarUrl;
 
   const totalTrips = profile?.totalBookings || recentBookings.length;
@@ -175,8 +173,10 @@ export const CustomerProfilePage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-1">
-                  <Mail className="w-3.5 h-3.5 text-slate-400" />
-                  <span>{email}</span>
+                  <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="font-mono font-bold text-slate-700">
+                    {verifiedPhone10 ? `+91 ${verifiedPhone10}` : email || 'Verified Mobile Account'}
+                  </span>
                 </p>
                 <p className="text-xs text-slate-400 mt-0.5">
                   Member since {profile?.joined || profile?.createdAt?.split('T')[0] || '2026'}
@@ -277,7 +277,7 @@ export const CustomerProfilePage: React.FC = () => {
               </span>
               <p className="text-sm font-extrabold text-slate-800">Hyderabad, Telangana</p>
               <p className="text-[11px] text-slate-400 mt-1">
-                Your rides and invoices are secured with Google authentication.
+                Your rides and invoices are secured with Firebase Mobile OTP verification.
               </p>
             </div>
           </div>
@@ -314,7 +314,7 @@ export const CustomerProfilePage: React.FC = () => {
           <div className="p-5 sm:p-6 border-b border-slate-100 flex items-center justify-between">
             <div>
               <h2 className="text-base sm:text-lg font-black text-slate-900">Your Booking History</h2>
-              <p className="text-xs text-slate-500">All rides and digital receipts associated with your Google account</p>
+              <p className="text-xs text-slate-500">All rides and digital receipts associated with your verified mobile account</p>
             </div>
             <Link
               to="/bookings"

@@ -162,12 +162,14 @@ export const driversService = {
 
   // Register driver with real database persistence
   async registerDriverAsync(
-    input: Parameters<typeof dbService.registerDriver>[0] & { clerkToken?: string }
+    input: Parameters<typeof dbService.registerDriver>[0] & { idToken?: string; firebaseToken?: string; clerkToken?: string }
   ): Promise<{ success: boolean; driverId?: string; driverCode?: string; error?: string }> {
+    const token = input.idToken || input.firebaseToken || input.clerkToken;
     const res = await apiClient.post<{ success: boolean; driverId?: string; driverCode?: string; error?: string }>(
       '/api/drivers/register',
       input,
       {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         fallbackErrorMessage:
           "We couldn't submit your driver application right now. Your information has not been confirmed as submitted. Please try again shortly.",
       }
@@ -176,7 +178,7 @@ export const driversService = {
     if (res.success && res.data?.success) {
       // Synchronize with local storage only after backend confirmation
       try {
-        const { clerkToken: _omitToken, ...driverInput } = input;
+        const { idToken: _omitIdToken, firebaseToken: _omitFbToken, clerkToken: _omitToken, ...driverInput } = input;
         dbService.upsertDriver({
           ...driverInput,
           id: res.data.driverId || `drv-${Date.now()}`,

@@ -126,7 +126,7 @@ export const authService = {
     return { success: false, error: 'Login failed. Please retry.' };
   },
 
-  // Driver Login / Status Check via Firebase Google Sign-In
+  // Driver Login / Status Check via Firebase Mobile OTP token
   async loginDriverWithFirebase(token: string): Promise<{
     success: boolean;
     driver?: Driver;
@@ -138,7 +138,7 @@ export const authService = {
     rejectionReason?: string;
   }> {
     if (!token) {
-      return { success: false, error: 'Google sign-in token is required.' };
+      return { success: false, error: 'Mobile OTP verification token is required.' };
     }
 
     const res = await apiClient.post<{
@@ -153,7 +153,7 @@ export const authService = {
       rejectionReason?: string;
     }>(
       '/api/drivers/login',
-      { idToken: token, firebaseToken: token, clerkToken: token },
+      { idToken: token, firebaseToken: token },
       { fallbackErrorMessage: 'Driver authentication service temporarily unavailable. Please retry.' }
     );
 
@@ -179,7 +179,7 @@ export const authService = {
       return {
         success: false,
         status: 'NotRegistered',
-        error: apiError || 'No driver onboarding profile found for this Google account. Please complete Driver Onboarding first.',
+        error: apiError || 'No driver onboarding profile found for this mobile number. Please complete Driver Onboarding first.',
       };
     }
 
@@ -202,12 +202,12 @@ export const authService = {
       driverName: res.data?.driverName,
       phone: res.data?.phone,
       rejectionReason: res.data?.rejectionReason,
-      error: apiError || 'Google driver authentication failed. Please retry.',
+      error: apiError || 'Mobile OTP driver authentication failed. Please retry.',
     };
   },
 
-  // Backwards compatible alias
-  async loginDriverWithClerk(token: string) {
+  // Driver Login / Status Check via Firebase Mobile OTP token (explicit alias)
+  async loginDriverWithPhoneToken(token: string) {
     return this.loginDriverWithFirebase(token);
   },
 
@@ -218,30 +218,32 @@ export const authService = {
     localStorage.removeItem('localdrivers_driver_token');
   },
 
-  // Secure Server-Side Admin Login with cryptographic token issuance
-  async loginAdmin(username: string, password?: string): Promise<{ success: boolean; error?: string }> {
+  // Secure 2-Factor Server-Side Admin Login (Verified Admin Mobile OTP + Admin Credentials)
+  async loginAdmin(
+    username: string,
+    password?: string,
+    firebaseToken?: string
+  ): Promise<{ success: boolean; error?: string }> {
     const cleanUser = username.trim();
     const cleanPass = (password || '').trim();
 
     if (!cleanUser || !cleanPass) {
-      return { success: false, error: 'User ID and Password are required' };
+      return { success: false, error: 'Admin User ID and Password are required.' };
+    }
+    if (!firebaseToken) {
+      return { success: false, error: 'Admin Mobile OTP verification is required first.' };
     }
 
-    // Attempt dedicated admin login endpoint first
-    let res = await apiClient.post<{ success: boolean; token?: string; error?: string }>(
+    const res = await apiClient.post<{ success: boolean; token?: string; error?: string }>(
       '/api/admin/login',
-      { username: cleanUser, password: cleanPass },
+      {
+        username: cleanUser,
+        password: cleanPass,
+        idToken: firebaseToken,
+        firebaseToken,
+      },
       { fallbackErrorMessage: 'Administrator authentication service temporarily unavailable.' }
     );
-
-    // If 404 (e.g. route fallback in older serverless routing), fall back to /api/admin/all-drivers
-    if (res.status === 404) {
-      res = await apiClient.post<{ success: boolean; token?: string; error?: string }>(
-        '/api/admin/all-drivers',
-        { username: cleanUser, password: cleanPass },
-        { fallbackErrorMessage: 'Administrator authentication service temporarily unavailable.' }
-      );
-    }
 
     if (res.success && res.data?.token) {
       localStorage.setItem(ADMIN_AUTH_KEY, 'true');
@@ -252,39 +254,8 @@ export const authService = {
 
     return {
       success: false,
-      error: res.data?.error || res.error || 'Invalid administrator credentials',
+      error: res.data?.error || res.error || 'Invalid administrator credentials or unauthorized phone number.',
     };
-  },
-
-  // Authenticate Admin via Firebase Google Sign-In (localdrivers.in@gmail.com)
-  async loginAdminWithFirebase(token: string): Promise<{ success: boolean; error?: string }> {
-    if (!token) {
-      return { success: false, error: 'Authentication token is required' };
-    }
-
-    const res = await apiClient.post<{ success: boolean; token?: string; error?: string }>(
-      '/api/admin/login',
-      { idToken: token, firebaseToken: token, clerkToken: token },
-      { fallbackErrorMessage: 'Administrator authentication service temporarily unavailable.' }
-    );
-
-    if (res.success && res.data?.token) {
-      localStorage.setItem(ADMIN_AUTH_KEY, 'true');
-      localStorage.setItem(ADMIN_TOKEN_KEY, res.data.token);
-      localStorage.setItem('localdrivers_admin_username', 'localdrivers.in@gmail.com');
-      localStorage.setItem('localdrivers_admin_email', 'localdrivers.in@gmail.com');
-      return { success: true };
-    }
-
-    return {
-      success: false,
-      error: res.data?.error || res.error || 'Administrator verification failed.',
-    };
-  },
-
-  // Backwards compatible alias
-  async loginAdminWithClerk(token: string) {
-    return this.loginAdminWithFirebase(token);
   },
 
   // Logout Admin

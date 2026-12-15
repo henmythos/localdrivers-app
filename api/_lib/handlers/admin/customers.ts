@@ -94,13 +94,13 @@ export default async function handler(req: any, res: any) {
     const registeredPhones = new Set<string>();
 
     for (const row of custRes.rows) {
-      const email = String(row.email).toLowerCase();
-      registeredEmails.add(email);
+      const email = row.email ? String(row.email).trim().toLowerCase() : '';
+      if (email) registeredEmails.add(email);
       const phone = String(row.phone || '');
       const phoneDigits = phone.replace(/\D/g, '').slice(-10);
       if (phoneDigits) registeredPhones.add(phoneDigits);
 
-      const eStat = emailStats.get(email);
+      const eStat = email ? emailStats.get(email) : undefined;
       const pStat = phoneDigits ? phoneStats.get(phoneDigits) : undefined;
 
       const totalBookings = Math.max(eStat?.count || 0, pStat?.count || 0);
@@ -109,7 +109,7 @@ export default async function handler(req: any, res: any) {
 
       customers.push({
         id: String(row.id),
-        email: String(row.email),
+        email,
         name: String(row.name || 'Customer'),
         phone: phone,
         avatarUrl: String(row.avatar_url || ''),

@@ -15,7 +15,6 @@ import { DriverCard } from '../components/driver/DriverCard';
 import { BookingModal } from '../components/booking/BookingModal';
 import { LocationSearchInput } from '../components/booking/LocationSearchInput';
 import { useAuth } from '../context/AuthContext';
-import { GoogleAuthButton } from '../components/common/GoogleAuthButton';
 import { resolveDriverPhoto, handleDriverPhotoError } from '../utils/avatar';
 
 interface CustomerHomeProps {
@@ -279,28 +278,24 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
           </div>
         </div>
 
-        {/* CUSTOMER GOOGLE ACCOUNT BANNER */}
+        {/* CUSTOMER MOBILE OTP BANNER */}
         {isSignedIn && user ? (
           <div className="bg-gradient-to-r from-sky-50 via-white to-blue-50 rounded-2xl p-3.5 border border-sky-200/80 shadow-xs flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              {user.imageUrl ? (
-                <img src={user.imageUrl} alt={user.fullName || 'User'} className="w-9 h-9 rounded-full object-cover border border-sky-200 shrink-0" />
-              ) : (
-                <div className="w-9 h-9 rounded-full bg-brand-100 flex items-center justify-center shrink-0">
-                  <User className="w-5 h-5 text-brand-700" />
-                </div>
-              )}
+              <div className="w-9 h-9 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5 text-emerald-700" />
+              </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="text-xs font-black text-slate-900 truncate">
                     Welcome back, {user.firstName || user.fullName || 'Rider'}!
                   </span>
                   <span className="inline-block px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-emerald-100 text-emerald-800">
-                    Google Connected
+                    OTP Verified
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 truncate">
-                  Your ride receipts and trip history are active.
+                  {user.phoneNumber || (user.phoneDigits10 ? `+91 ${user.phoneDigits10}` : 'Your ride receipts and trip history are active.')}
                 </p>
               </div>
             </div>
@@ -316,20 +311,21 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
           <div className="bg-gradient-to-r from-amber-50 via-white to-orange-50 rounded-2xl p-3.5 border border-amber-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
-                <Sparkles className="w-4 h-4 text-amber-700" />
+                <Phone className="w-4 h-4 text-amber-700" />
               </div>
               <div>
-                <p className="text-xs font-bold text-slate-900">Sign in with Google for Lifetime Ride History</p>
-                <p className="text-[11px] text-slate-500">Auto-fill your details, view trip receipts, and book verified drivers faster.</p>
+                <p className="text-xs font-bold text-slate-900">Sign in with Mobile OTP for Lifetime Ride History</p>
+                <p className="text-[11px] text-slate-500">Verify your mobile number once to view trip receipts and book verified drivers faster.</p>
               </div>
             </div>
             <div className="shrink-0 max-w-xs w-full sm:w-auto">
-              <GoogleAuthButton
-                label="Sign In with Google"
-                redirectUrl="/customer/profile"
-                mode="auto"
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 shadow-xs transition-colors shrink-0 cursor-pointer w-full"
-              />
+              <Link
+                to="/customer/login"
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 shadow-xs transition-colors shrink-0 w-full"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>Sign In with Mobile OTP</span>
+              </Link>
             </div>
           </div>
         )}

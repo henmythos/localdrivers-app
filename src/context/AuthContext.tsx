@@ -1,17 +1,16 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { 
-  onAuthStateChanged, 
-  signInWithPopup,
-  signInWithRedirect,
-  signInWithCredential,
-  GoogleAuthProvider,
-  getRedirectResult,
-  signOut as fbSignOut, 
-  User as FirebaseUser 
-} from 'firebase/auth';
-import { auth, googleProvider } from '../services/firebase';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
+import {
+  auth,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  fbSignOut,
+  onAuthStateChanged,
+  ConfirmationResult,
+  FirebaseUser,
+} from '../services/firebase';
 import { nativeAuth } from '../services/nativeAuth';
+import { customerService } from '../services/customer';
 
 export interface AuthUser {
   id: string;
@@ -22,10 +21,18 @@ export interface AuthUser {
   firstName: string | null;
   lastName: string | null;
   phoneNumber: string | null;
+  phoneDigits10: string;
   photoURL: string | null;
   imageUrl: string | null;
   primaryEmailAddress?: { emailAddress: string };
   primaryPhoneNumber?: { phoneNumber: string };
+}
+
+export interface SendOtpResponse {
+  autoVerified: boolean;
+  verificationId?: string;
+  user?: AuthUser;
+  idToken?: string;
 }
 
 export interface AuthContextType {
@@ -33,9 +40,10 @@ export interface AuthContextType {
   rawUser: FirebaseUser | null;
   isSignedIn: boolean;
   isLoaded: boolean;
-  signInWithGoogle: (redirectUrl?: string) => Promise<AuthUser | null>;
+  sendPhoneOtp: (phoneE164: string, recaptchaContainerId?: string, resend?: boolean) => Promise<SendOtpResponse>;
+  verifyPhoneOtp: (otpCode: string, verificationId?: string) => Promise<{ user: AuthUser; idToken: string }>;
   signOut: (callback?: () => void) => Promise<void>;
-  getToken: () => Promise<string | null>;
+  getToken: (forceRefresh?: boolean) => Promise<string | null>;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -43,140 +51,318 @@ const AuthContext = createContext<AuthContextType>({
   rawUser: null,
   isSignedIn: false,
   isLoaded: false,
-  signInWithGoogle: async () => null,
+  sendPhoneOtp: async () => ({ autoVerified: false }),
+  verifyPhoneOtp: async () => {
+    throw new Error('AuthProvider unavailable');
+  },
   signOut: async () => {},
   getToken: async () => null,
 });
 
-export const formatFirebaseUser = (fbUser: FirebaseUser | null): AuthUser | null => {
-  if (!fbUser) return null;
-  const fullName = fbUser.displayName || '';
+function extractPhoneDigits10(phone?: string | null): string {
+  if (!phone) return '';
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+export function buildPhoneAuthUser(params: {
+  uid: string;
+  phoneNumber?: string | null;
+  displayName?: string | null;
+  email?: string | null;
+}): AuthUser {
+  const cachedName = localStorage.getItem('localdrivers_customer_name') || '';
+  const phone = params.phoneNumber || '';
+  const phoneDigits10 = extractPhoneDigits10(phone);
+  const fullName = params.displayName || cachedName || (phoneDigits10 ? `Rider ${phoneDigits10.slice(-4)}` : 'Rider');
   const parts = fullName.split(' ');
-  const firstName = parts[0] || '';
-  const lastName = parts.slice(1).join(' ') || '';
-  const email = fbUser.email || '';
-  const photoURL = fbUser.photoURL || '';
-  const phoneNumber = fbUser.phoneNumber || '';
 
   return {
-    id: fbUser.uid,
-    uid: fbUser.uid,
-    email: fbUser.email,
-    displayName: fbUser.displayName,
-    fullName: fullName || (email ? email.split('@')[0] : 'User'),
-    firstName: firstName || 'User',
-    lastName,
-    phoneNumber: fbUser.phoneNumber,
-    photoURL,
-    imageUrl: photoURL,
-    primaryEmailAddress: email ? { emailAddress: email } : undefined,
-    primaryPhoneNumber: phoneNumber ? { phoneNumber } : undefined,
+    id: params.uid,
+    uid: params.uid,
+    email: params.email || null,
+    displayName: fullName,
+    fullName,
+    firstName: parts[0] || 'Rider',
+    lastName: parts.slice(1).join(' ') || '',
+    phoneNumber: phone || (phoneDigits10 ? `+91${phoneDigits10}` : null),
+    phoneDigits10,
+    photoURL: null,
+    imageUrl: null,
+    primaryEmailAddress: params.email ? { emailAddress: params.email } : undefined,
+    primaryPhoneNumber: phone ? { phoneNumber: phone } : undefined,
   };
+}
+
+export const formatFirebaseUser = (fbUser: FirebaseUser | null): AuthUser | null => {
+  if (!fbUser) return null;
+  return buildPhoneAuthUser({
+    uid: fbUser.uid,
+    phoneNumber: fbUser.phoneNumber,
+    displayName: fbUser.displayName,
+    email: fbUser.email,
+  });
 };
+
+export function mapPhoneAuthError(err: any): string {
+  const code = String(err?.code || '').trim();
+  const rawMsg = String(err?.message || '').trim();
+  const lower = rawMsg.toLowerCase();
+
+  if (code === 'auth/invalid-phone-number' || code === 'INVALID_PHONE') {
+    return 'Please enter a valid mobile number with country code (e.g. +91 98765 43210).';
+  }
+  if (code === 'auth/too-many-requests' || code === 'TOO_MANY_REQUESTS') {
+    return 'Too many OTP requests. Please wait a few minutes before requesting another OTP.';
+  }
+  if (code === 'auth/quota-exceeded' || lower.includes('quota')) {
+    return 'SMS OTP quota exceeded for this project. Please try again later or check Firebase billing.';
+  }
+  if (code === 'auth/invalid-verification-code' || code === 'INVALID_OTP') {
+    return 'Incorrect OTP code. Please check the 6-digit SMS code and try again.';
+  }
+  if (code === 'auth/code-expired' || code === 'auth/session-expired' || code === 'EXPIRED_OTP') {
+    return 'This OTP has expired. Tap "Resend OTP" to receive a new code.';
+  }
+  if (code === 'auth/captcha-check-failed' || code === 'auth/missing-app-credential' || code === 'APP_VERIFICATION_FAILED') {
+    return 'App verification / reCAPTCHA check could not complete. Please refresh and try again.';
+  }
+  if (code === 'auth/network-request-failed' || code === 'NETWORK_ERROR') {
+    return 'Network error while communicating with Firebase Auth. Check your internet connection.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Phone Authentication is not enabled in Firebase Console (Authentication → Sign-in method → Phone).';
+  }
+  return rawMsg || 'Mobile OTP verification failed. Please try again.';
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [rawUser, setRawUser] = useState<FirebaseUser | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoaded, setIsLoaded] = useState<boolean>(false);
 
-  useEffect(() => {
-    // Check if coming back from redirect
-    getRedirectResult(auth)
-      .then((result) => {
-        if (result?.user) {
-          setRawUser(result.user);
-          setUser(formatFirebaseUser(result.user));
-        }
-      })
-      .catch((err) => {
-        console.warn('[FirebaseAuth] Redirect result error:', err);
-      });
+  const nativeTokenRef = useRef<string | null>(null);
+  const webConfirmationRef = useRef<ConfirmationResult | null>(null);
+  const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
+  const nativeVerificationIdRef = useRef<string | undefined>(undefined);
+  const lastPhoneE164Ref = useRef<string>('');
 
-    // Listen to live auth changes
+  const syncVerifiedCustomer = async (authUser: AuthUser, idToken: string | null) => {
+    if (!authUser.phoneDigits10 || !idToken) return;
+    try {
+      localStorage.setItem('localdrivers_verified_customer_phone', authUser.phoneDigits10);
+      await customerService.syncCustomerProfileAsync(
+        {
+          phone: authUser.phoneDigits10,
+          email: authUser.email || `user_${authUser.phoneDigits10}@localdrivers.in`,
+          name: localStorage.getItem('localdrivers_customer_name') || authUser.fullName || '',
+          firebaseUid: authUser.uid,
+        },
+        idToken
+      );
+    } catch (syncErr: any) {
+      console.warn('[FirebasePhoneAuth] Customer sync notice:', syncErr?.message || syncErr);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (Capacitor.isNativePlatform()) {
+      nativeAuth
+        .getCurrentPhoneSession(false)
+        .then((session) => {
+          if (cancelled) return;
+          if (session.signedIn && session.uid) {
+            nativeTokenRef.current = session.idToken || null;
+            const u = buildPhoneAuthUser({
+              uid: session.uid,
+              phoneNumber: session.phoneNumber,
+            });
+            setUser(u);
+          } else {
+            nativeTokenRef.current = null;
+            setUser(null);
+          }
+          setIsLoaded(true);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setUser(null);
+            setIsLoaded(true);
+          }
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // Web platform: subscribe to persistent Firebase Auth JS SDK session
     const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      if (cancelled) return;
       setRawUser(fbUser);
       setUser(formatFirebaseUser(fbUser));
       setIsLoaded(true);
     });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      if (recaptchaVerifierRef.current) {
+        try {
+          recaptchaVerifierRef.current.clear();
+        } catch {}
+        recaptchaVerifierRef.current = null;
+      }
+    };
   }, []);
 
-  const signInWithGoogle = async (_redirectUrl?: string): Promise<AuthUser | null> => {
+  const clearRecaptcha = () => {
+    if (recaptchaVerifierRef.current) {
+      try {
+        recaptchaVerifierRef.current.clear();
+      } catch {}
+      recaptchaVerifierRef.current = null;
+    }
+  };
+
+  const sendPhoneOtp = async (
+    phoneE164: string,
+    recaptchaContainerId = 'firebase-recaptcha-container',
+    resend = false
+  ): Promise<SendOtpResponse> => {
+    const cleanE164 = phoneE164.trim();
+    lastPhoneE164Ref.current = cleanE164;
+
     try {
-      // On Native Android/iOS (Capacitor), ALWAYS use the native in-app Google Account Picker.
-      // Never use signInWithPopup/signInWithRedirect here so users are never kicked out to Chrome.
       if (Capacitor.isNativePlatform()) {
-        const nativeRes = await nativeAuth.signInWithGoogle();
-        if (!nativeRes?.idToken) {
-          throw new Error('Google sign-in did not return an ID token.');
+        const res = await nativeAuth.sendPhoneOtp(cleanE164, resend);
+        if (res.status === 'auto_verified' && res.uid && res.idToken) {
+          nativeTokenRef.current = res.idToken;
+          const u = buildPhoneAuthUser({
+            uid: res.uid,
+            phoneNumber: res.phoneNumber || cleanE164,
+          });
+          setUser(u);
+          await syncVerifiedCustomer(u, res.idToken);
+          return { autoVerified: true, user: u, idToken: res.idToken };
         }
-        try {
-          const credential = GoogleAuthProvider.credential(nativeRes.idToken);
-          const result = await signInWithCredential(auth, credential);
-          const formatted = formatFirebaseUser(result.user);
-          setRawUser(result.user);
-          setUser(formatted);
-          return formatted;
-        } catch (fbErr: any) {
-          const fbCode = fbErr?.code || 'auth/firebase-credential-failed';
-          const fbMsg = fbErr?.message || 'Firebase could not verify your Google account token.';
-          throw new Error(`Firebase Google sign-in error (${fbCode}): ${fbMsg}`);
-        }
+        nativeVerificationIdRef.current = res.verificationId;
+        return { autoVerified: false, verificationId: res.verificationId };
       }
 
-      // On Web browsers, signInWithPopup directly inside the user click preserves activation state
-      const result = await signInWithPopup(auth, googleProvider);
-      const formatted = formatFirebaseUser(result.user);
-      setRawUser(result.user);
-      setUser(formatted);
-      return formatted;
+      // Web platform: reCAPTCHA verification via Firebase JS SDK
+      clearRecaptcha();
+      const containerEl = document.getElementById(recaptchaContainerId);
+      if (!containerEl) {
+        throw new Error('reCAPTCHA verification container is missing on the page.');
+      }
+
+      const verifier = new RecaptchaVerifier(auth, containerEl, {
+        size: 'invisible',
+      });
+      recaptchaVerifierRef.current = verifier;
+      await verifier.render();
+
+      const confirmation = await signInWithPhoneNumber(auth, cleanE164, verifier);
+      webConfirmationRef.current = confirmation;
+      return { autoVerified: false, verificationId: confirmation.verificationId };
     } catch (err: any) {
-      console.warn('[FirebaseAuth] Google sign-in error:', err);
-      const msg = String(err?.message || '').toLowerCase();
-      const isNative = Capacitor.isNativePlatform();
-      if (
-        err?.code === 'CANCELLED' ||
-        (!isNative && (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request')) ||
-        (err?.code === undefined && (msg === 'cancelled' || msg === 'canceled'))
-      ) {
-        return null;
+      clearRecaptcha();
+      throw new Error(mapPhoneAuthError(err));
+    }
+  };
+
+  const verifyPhoneOtp = async (
+    otpCode: string,
+    verificationId?: string
+  ): Promise<{ user: AuthUser; idToken: string }> => {
+    const cleanOtp = otpCode.replace(/\D/g, '').trim();
+    if (cleanOtp.length !== 6) {
+      throw new Error('Please enter the 6-digit OTP code.');
+    }
+
+    try {
+      if (Capacitor.isNativePlatform()) {
+        const res = await nativeAuth.verifyPhoneOtp(cleanOtp, verificationId || nativeVerificationIdRef.current);
+        nativeTokenRef.current = res.idToken;
+        const authUser = buildPhoneAuthUser({
+          uid: res.uid,
+          phoneNumber: res.phoneNumber || lastPhoneE164Ref.current,
+        });
+        setUser(authUser);
+        await syncVerifiedCustomer(authUser, res.idToken);
+        return { user: authUser, idToken: res.idToken };
       }
-      if (!isNative && err?.code === 'auth/popup-blocked') {
-        await signInWithRedirect(auth, googleProvider);
-        return null;
+
+      const confirmation = webConfirmationRef.current;
+      if (!confirmation) {
+        throw new Error('OTP session expired. Please request a new OTP.');
       }
-      throw err;
+
+      const credResult = await confirmation.confirm(cleanOtp);
+      clearRecaptcha();
+      const idToken = await credResult.user.getIdToken(true);
+      const authUser = formatFirebaseUser(credResult.user)!;
+      setRawUser(credResult.user);
+      setUser(authUser);
+      await syncVerifiedCustomer(authUser, idToken);
+      return { user: authUser, idToken };
+    } catch (err: any) {
+      throw new Error(mapPhoneAuthError(err));
     }
   };
 
   const signOut = async (callback?: () => void): Promise<void> => {
     try {
-      await fbSignOut(auth);
-      await nativeAuth.signOutGoogle();
+      clearRecaptcha();
+      webConfirmationRef.current = null;
+      nativeVerificationIdRef.current = undefined;
+      nativeTokenRef.current = null;
+      if (Capacitor.isNativePlatform()) {
+        await nativeAuth.signOutPhone();
+      }
+      await fbSignOut(auth).catch(() => {});
       setRawUser(null);
       setUser(null);
       localStorage.removeItem('localdrivers_session_admin');
       localStorage.removeItem('localdrivers_admin_token');
       localStorage.removeItem('localdrivers_admin_username');
+      localStorage.removeItem('localdrivers_admin_email');
       localStorage.removeItem('localdrivers_driver_token');
       localStorage.removeItem('localdrivers_driver_id');
       localStorage.removeItem('localdrivers_driver_phone');
+      localStorage.removeItem('localdrivers_session_driver_id');
+      localStorage.removeItem('localdrivers_driver_session');
+      localStorage.removeItem('localdrivers_customer_profile');
+      localStorage.removeItem('localdrivers_verified_customer_phone');
       if (callback) {
         callback();
       }
     } catch (err) {
-      console.error('[FirebaseAuth] Sign out error:', err);
+      console.error('[FirebasePhoneAuth] Sign out error:', err);
     }
   };
 
-  const getToken = async (): Promise<string | null> => {
+  const getToken = async (forceRefresh = false): Promise<string | null> => {
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const session = await nativeAuth.getCurrentPhoneSession(forceRefresh);
+        if (session.signedIn && session.idToken) {
+          nativeTokenRef.current = session.idToken;
+          return session.idToken;
+        }
+      } catch {}
+      return nativeTokenRef.current;
+    }
+
     const activeUser = rawUser || auth.currentUser;
     if (!activeUser) return null;
     try {
-      return await activeUser.getIdToken();
+      return await activeUser.getIdToken(forceRefresh);
     } catch (err) {
-      console.error('[FirebaseAuth] Error getting ID token:', err);
+      console.error('[FirebasePhoneAuth] Error getting ID token:', err);
       return null;
     }
   };
@@ -188,7 +374,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         rawUser,
         isSignedIn: Boolean(user),
         isLoaded,
-        signInWithGoogle,
+        sendPhoneOtp,
+        verifyPhoneOtp,
         signOut,
         getToken,
       }}
@@ -199,12 +386,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 };
 
 export const useAuth = (): AuthContextType => useContext(AuthContext);
-// Provide useUser() and useClerk() aliases for full drop-in compatibility across the app!
 export const useUser = () => {
   const { user, isLoaded, isSignedIn } = useAuth();
   return { user, isLoaded, isSignedIn };
-};
-export const useClerk = () => {
-  const { signOut } = useAuth();
-  return { signOut };
 };

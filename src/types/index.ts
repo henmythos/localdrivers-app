@@ -274,12 +274,13 @@ export interface FilterState {
 
 export interface CustomerProfile {
   id: string;
-  email: string;
+  email?: string;
   name: string;
   phone?: string;
   avatarUrl?: string;
   city?: string;
   clerkId?: string;
+  firebaseUid?: string;
   totalBookings?: number;
   totalSpent?: number;
   activeBookings?: number;

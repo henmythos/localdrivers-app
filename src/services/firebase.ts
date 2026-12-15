@@ -1,13 +1,15 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { 
-  getAuth, 
-  GoogleAuthProvider, 
-  signInWithPopup, 
-  signInWithRedirect, 
-  getRedirectResult,
-  signOut as fbSignOut, 
+import {
+  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  signOut as fbSignOut,
   onAuthStateChanged,
-  User as FirebaseUser
+  ConfirmationResult,
+  User as FirebaseUser,
 } from 'firebase/auth';
 
 const firebaseConfig = {
@@ -20,8 +22,23 @@ const firebaseConfig = {
 };
 
 export const firebaseApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
-export const auth = getAuth(firebaseApp);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export type { FirebaseUser };
+function resolveFirebaseAuth() {
+  try {
+    return initializeAuth(firebaseApp, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+    });
+  } catch {
+    return getAuth(firebaseApp);
+  }
+}
+
+export const auth = resolveFirebaseAuth();
+
+export {
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  fbSignOut,
+  onAuthStateChanged,
+};
+export type { ConfirmationResult, FirebaseUser };

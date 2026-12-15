@@ -180,9 +180,17 @@ const DEFAULT_FIREBASE_WEB_API_KEY = 'AIzaSyDQL8viVWEqOWQ3P1eVl48v2B9KwtEQIZM';
 
 export interface VerifiedFirebaseIdentity {
   uid: string;
-  email: string;
-  emailVerified: boolean;
+  email?: string;
+  emailVerified?: boolean;
+  phoneNumber?: string;
+  phoneDigits10?: string;
   displayName?: string;
+}
+
+export function normalizePhone10(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const digits = raw.replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
 }
 
 /**
@@ -197,7 +205,6 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
     const parts = trimmed.split('.');
     if (parts.length !== 3) return null;
 
-    // Quick structural & audience check before remote lookup
     let payload: any = null;
     try {
       payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
@@ -205,10 +212,14 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
       return null;
     }
     const expectedProjectId = cleanEnvValue(process.env.FIREBASE_PROJECT_ID) || cleanEnvValue(process.env.VITE_FIREBASE_PROJECT_ID) || 'localdrivers26';
-    if (payload?.aud && String(payload.aud) !== expectedProjectId) {
+    const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
+    if (!payload?.aud || String(payload.aud) !== expectedProjectId) {
       return null;
     }
-    if (payload?.exp && typeof payload.exp === 'number' && payload.exp * 1000 < Date.now()) {
+    if (!payload?.iss || String(payload.iss) !== expectedIssuer) {
+      return null;
+    }
+    if (typeof payload?.exp !== 'number' || payload.exp * 1000 <= Date.now()) {
       return null;
     }
 
@@ -236,15 +247,24 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
 
       const data: any = await resp.json();
       const user = Array.isArray(data?.users) ? data.users[0] : null;
+      if (!user || user.disabled === true) {
+        return null;
+      }
+
       const email = user?.email ? String(user.email).trim().toLowerCase() : '';
-      if (!user || !email) {
+      const phoneNumber = user?.phoneNumber ? String(user.phoneNumber).trim() : '';
+      const phoneDigits10 = normalizePhone10(phoneNumber);
+
+      if (!email && !phoneDigits10) {
         return null;
       }
 
       return {
         uid: String(user.localId || ''),
-        email,
+        email: email || undefined,
         emailVerified: Boolean(user.emailVerified),
+        phoneNumber: phoneNumber || undefined,
+        phoneDigits10: phoneDigits10 || undefined,
         displayName: user.displayName ? String(user.displayName) : undefined,
       };
     } finally {
@@ -253,5 +273,78 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
   } catch {
     return null;
   }
+}
+
+export function extractBearerOrBodyToken(req: any, body?: any): string {
+  const authHeader = extractAuthHeader(req);
+  if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  if (body && typeof body === 'object') {
+    const candidate = body.idToken || body.firebaseToken || body.clerkToken;
+    if (candidate && typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return '';
+}
+
+/**
+ * Verifies a Firebase Phone Auth ID token and guarantees a verified 10-digit phone number.
+ * Never trusts phone numbers submitted directly by the client.
+ */
+export async function verifyFirebasePhoneToken(
+  req: any,
+  body?: any
+): Promise<{ ok: true; identity: VerifiedFirebaseIdentity & { phoneDigits10: string; phoneNumber: string } } | { ok: false; status: 401; error: string }> {
+  const token = extractBearerOrBodyToken(req, body);
+  if (!token) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Mobile OTP verification required. Please verify your mobile number via OTP.',
+    };
+  }
+
+  const identity = await verifyFirebaseIdToken(token);
+  if (!identity || !identity.phoneDigits10 || identity.phoneDigits10.length < 10) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Invalid or expired Firebase mobile session. Please verify your mobile number with OTP again.',
+    };
+  }
+
+  return {
+    ok: true,
+    identity: {
+      ...identity,
+      phoneDigits10: identity.phoneDigits10,
+      phoneNumber: identity.phoneNumber || `+91${identity.phoneDigits10}`,
+    },
+  };
+}
+
+export type CustomerAuthResult =
+  | { ok: true; mode: 'admin' }
+  | { ok: true; mode: 'firebase'; identity: VerifiedFirebaseIdentity & { phoneDigits10: string; phoneNumber: string } }
+  | { ok: false; status: 401; error: string };
+
+/**
+ * Authorizes customer profile / sync requests using either a verified Admin JWT
+ * or a Firebase Phone ID token verified via Google Identity Toolkit (`accounts:lookup`).
+ */
+export async function verifyCustomerOrAdminAuth(req: any, body?: any): Promise<CustomerAuthResult> {
+  if (verifyAdminAuth(req)) {
+    return { ok: true, mode: 'admin' };
+  }
+
+  const phoneCheck = await verifyFirebasePhoneToken(req, body);
+  if (!phoneCheck.ok) {
+    return phoneCheck;
+  }
+
+  return { ok: true, mode: 'firebase', identity: phoneCheck.identity };
 }
 

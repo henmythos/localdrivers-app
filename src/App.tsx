@@ -46,7 +46,7 @@ import { customerService } from './services/customer';
 import { nativeAuth } from './services/nativeAuth';
 import { notificationsService } from './services/notifications';
 
-const FirebaseAdminSync: React.FC = () => {
+const FirebaseSessionSync: React.FC = () => {
   const navigate = useNavigate();
   const { user, isLoaded, isSignedIn, getToken } = useAuth();
 
@@ -65,49 +65,53 @@ const FirebaseAdminSync: React.FC = () => {
   useEffect(() => {
     const driverId = localStorage.getItem('localdrivers_driver_id') || '';
     const driverPhone = localStorage.getItem('localdrivers_driver_phone') || '';
-    const storedPhone = localStorage.getItem('localdrivers_verified_customer_phone') || '';
-    const email = isSignedIn && user?.email ? user.email.toLowerCase() : '';
+    const verifiedPhone = (isSignedIn && user?.phoneDigits10) ? user.phoneDigits10 : '';
+    const storedPhone = verifiedPhone || localStorage.getItem('localdrivers_verified_customer_phone') || '';
+    const isAdminAuthed = authService.getAuthState().isAdminAuthenticated;
+
+    if (verifiedPhone) {
+      try {
+        localStorage.setItem('localdrivers_verified_customer_phone', verifiedPhone);
+      } catch {}
+    }
 
     // Prompt once or sync FCM token when user signs in (Customer / Driver / Admin)
-    if (isLoaded && (isSignedIn || driverId || storedPhone)) {
-      const role = email === 'localdrivers.in@gmail.com' ? 'admin' : driverId ? 'driver' : 'customer';
+    if (isLoaded && (isSignedIn || driverId || storedPhone || isAdminAuthed)) {
+      const role = isAdminAuthed ? 'admin' : driverId ? 'driver' : 'customer';
       const alreadyPrompted = localStorage.getItem('localdrivers_push_prompted') === '1';
       if (!alreadyPrompted) {
         localStorage.setItem('localdrivers_push_prompted', '1');
         notificationsService.registerPushNotificationsAsync({
           role,
           userId: driverId || user?.uid || '',
-          email,
+          email: user?.email || undefined,
           phone: driverPhone || storedPhone,
         }).catch(() => {});
       } else {
         notificationsService.syncExistingTokenAsync({
           role,
           userId: driverId || user?.uid || '',
-          email,
+          email: user?.email || undefined,
           phone: driverPhone || storedPhone,
         }).catch(() => {});
       }
     }
 
-    if (!isLoaded || !isSignedIn || !user) return;
-    if (!email) return;
+    if (!isLoaded || !isSignedIn || !user || !verifiedPhone) return;
 
-    if (email === 'localdrivers.in@gmail.com') {
-      getToken().then(token => {
-        if (token) {
-          authService.loginAdminWithFirebase(token).catch(() => {});
-        }
-      });
-    }
-
-    // Automatically sync customer profile to backend on Google login
-    customerService.syncCustomerProfileAsync({
-      email,
-      name: user.fullName || user.firstName || 'Customer',
-      phone: storedPhone || user.phoneNumber || '',
-      avatarUrl: user.imageUrl || '',
-      clerkId: user.uid,
+    // Automatically sync customer profile to backend on cold restart / session hydration
+    getToken().then(token => {
+      if (!token) return;
+      customerService.syncCustomerProfileAsync(
+        {
+          phone: verifiedPhone,
+          name: user.fullName || user.firstName || 'Customer',
+          email: user.email || undefined,
+          avatarUrl: user.imageUrl || '',
+          firebaseUid: user.uid,
+        },
+        token
+      ).catch(() => {});
     }).catch(() => {});
   }, [isLoaded, isSignedIn, user, getToken]);
 
@@ -129,7 +133,7 @@ export const App: React.FC = () => {
 
   return (
     <BrowserRouter>
-      <FirebaseAdminSync />
+      <FirebaseSessionSync />
       <div className="flex flex-col min-h-screen bg-slate-50 text-slate-900 font-sans">
         
         {/* Header */}

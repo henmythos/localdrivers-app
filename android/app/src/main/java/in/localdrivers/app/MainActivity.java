@@ -9,7 +9,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // Must register custom plugins before super.onCreate initializes the Capacitor Bridge
-        registerPlugin(NativeGoogleAuthPlugin.class);
+        registerPlugin(NativePhoneAuthPlugin.class);
         registerPlugin(NativeNotificationsPlugin.class);
         super.onCreate(savedInstanceState);
     }

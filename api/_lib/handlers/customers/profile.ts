@@ -1,4 +1,5 @@
 import { initDb } from '../../db.js';
+import { verifyCustomerOrAdminAuth, normalizePhone10 } from '../../auth.js';
 
 export default async function handler(req: any, res: any) {
   const reqId = `cust-prof-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -14,91 +15,94 @@ export default async function handler(req: any, res: any) {
 
   const db = await initDb();
 
-  // GET: Fetch customer profile with booking records
+  // GET: Fetch customer profile using verified Firebase Phone OTP token or Admin JWT
   if (req.method === 'GET') {
     try {
-      const url = new URL(req.url, 'http://localhost');
-      const emailParam = url.searchParams.get('email') || req.query?.email;
-      const phoneParam = url.searchParams.get('phone') || req.query?.phone;
+      const authResult = await verifyCustomerOrAdminAuth(req);
+      if (!authResult.ok) {
+        return res.status(authResult.status).json({ success: false, error: authResult.error, requestId: reqId });
+      }
 
-      if (!emailParam && !phoneParam) {
-        return res.status(400).json({ success: false, error: 'Customer email or phone is required.' });
+      const url = new URL(req.url, 'http://localhost');
+      const rawPhoneParam = url.searchParams.get('phone') || req.query?.phone;
+      const phoneParam10 = rawPhoneParam ? normalizePhone10(String(rawPhoneParam)) : '';
+      const rawEmailParam = url.searchParams.get('email') || req.query?.email;
+      const emailParam = rawEmailParam ? String(rawEmailParam).trim().toLowerCase() : '';
+
+      if (authResult.mode === 'firebase' && phoneParam10 && phoneParam10 !== authResult.identity.phoneDigits10) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: Cannot access another customer profile.',
+          requestId: reqId,
+        });
+      }
+
+      const targetPhone10 = authResult.mode === 'firebase' ? authResult.identity.phoneDigits10 : phoneParam10;
+      const targetEmail = authResult.mode === 'admin' ? emailParam : '';
+
+      if (!targetPhone10 && !targetEmail) {
+        return res.status(400).json({ success: false, error: 'Verified mobile number or email is required.' });
       }
 
       let sql = `SELECT * FROM customers WHERE 1=0`;
       const args: any[] = [];
-
-      if (emailParam) {
-        sql += ` OR LOWER(email) = ?`;
-        args.push(String(emailParam).trim().toLowerCase());
+      if (targetPhone10) {
+        sql += ` OR phone = ? OR replace(replace(replace(phone, ' ', ''), '+', ''), '-', '') LIKE ?`;
+        args.push(targetPhone10, `%${targetPhone10}`);
       }
-      if (phoneParam) {
-        const cleanPhone = String(phoneParam).replace(/\D/g, '').slice(-10);
-        sql += ` OR phone LIKE ?`;
-        args.push(`%${cleanPhone}`);
+      if (targetEmail) {
+        sql += ` OR LOWER(email) = ?`;
+        args.push(targetEmail);
       }
       sql += ` LIMIT 1;`;
 
       const custRes = await db.execute({ sql, args });
-
       if (custRes.rows.length === 0) {
-        // Fallback: If not in customers table yet, check bookings table
-        if (emailParam) {
-          const bkgCheck = await db.execute({
-            sql: `SELECT customer_name, customer_phone, customer_email FROM bookings WHERE LOWER(customer_email) = ? LIMIT 1;`,
-            args: [String(emailParam).trim().toLowerCase()],
-          });
-          if (bkgCheck.rows.length > 0) {
-            const b = bkgCheck.rows[0];
-            return res.status(200).json({
-              success: true,
-              customer: {
-                id: `cust-legacy-${Date.now()}`,
-                email: String(b.customer_email || emailParam),
-                name: String(b.customer_name || 'Customer'),
-                phone: String(b.customer_phone || ''),
-                city: 'Hyderabad',
-                totalBookings: 1,
-                totalSpent: 0,
-              },
-            });
-          }
-        }
         return res.status(404).json({ success: false, error: 'Customer profile not found.' });
       }
 
       const row = custRes.rows[0];
-      const email = String(row.email);
-      const phone = String(row.phone || '');
+      const phone = String(row.phone || targetPhone10 || '');
+      const rowPhone10 = normalizePhone10(phone);
+      const email = row.email ? String(row.email).toLowerCase() : '';
 
-      // Query customer aggregated statistics
-      let statsSql = `
-        SELECT 
-          COUNT(*) as total_bookings,
-          COALESCE(SUM(CASE WHEN status = 'Completed' THEN COALESCE(final_fare, estimated_fare, 0) ELSE 0 END), 0) as total_spent,
-          SUM(CASE WHEN status IN ('Pending', 'Accepted', 'Driver Arriving', 'In Progress') THEN 1 ELSE 0 END) as active_bookings
-        FROM bookings 
-        WHERE LOWER(customer_email) = ?
-      `;
-      const statsArgs: any[] = [email.toLowerCase()];
-      if (phone) {
-        statsSql += ` OR customer_phone LIKE ?`;
-        statsArgs.push(`%${phone.slice(-10)}`);
+      const statsFilters: string[] = [];
+      const statsArgs: any[] = [];
+      if (rowPhone10) {
+        statsFilters.push(`customer_phone LIKE ?`);
+        statsArgs.push(`%${rowPhone10}`);
+      }
+      if (email) {
+        statsFilters.push(`LOWER(customer_email) = ?`);
+        statsArgs.push(email);
       }
 
-      const statsRes = await db.execute({ sql: statsSql, args: statsArgs });
-      const stats: any = statsRes.rows[0] || {};
+      let stats: any = {};
+      if (statsFilters.length > 0) {
+        const statsRes = await db.execute({
+          sql: `
+            SELECT 
+              COUNT(*) as total_bookings,
+              COALESCE(SUM(CASE WHEN status = 'Completed' THEN COALESCE(final_fare, estimated_fare, 0) ELSE 0 END), 0) as total_spent,
+              SUM(CASE WHEN status IN ('Pending', 'Accepted', 'Driver Arriving', 'In Progress') THEN 1 ELSE 0 END) as active_bookings
+            FROM bookings 
+            WHERE ${statsFilters.join(' OR ')}
+          `,
+          args: statsArgs,
+        });
+        stats = statsRes.rows[0] || {};
+      }
 
       return res.status(200).json({
         success: true,
         customer: {
           id: String(row.id),
-          email: String(row.email),
+          email: email,
           name: String(row.name || ''),
-          phone: String(row.phone || ''),
+          phone: phone,
           avatarUrl: String(row.avatar_url || ''),
           city: String(row.city || 'Hyderabad'),
-          clerkId: row.clerk_id ? String(row.clerk_id) : undefined,
+          firebaseUid: row.firebase_uid ? String(row.firebase_uid) : undefined,
           totalBookings: Number(stats.total_bookings) || 0,
           totalSpent: Number(stats.total_spent) || 0,
           activeBookings: Number(stats.active_bookings) || 0,
@@ -112,56 +116,89 @@ export default async function handler(req: any, res: any) {
     }
   }
 
-  // POST: Update customer contact or details
+  // POST: Update customer name / city / optional email (phone derived authoritatively from Firebase token)
   if (req.method === 'POST') {
     try {
       const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-      const email = body.email ? String(body.email).trim().toLowerCase() : '';
-      if (!email) {
-        return res.status(400).json({ success: false, error: 'Customer email is required to update profile.' });
+      const authResult = await verifyCustomerOrAdminAuth(req, body);
+      if (!authResult.ok) {
+        return res.status(authResult.status).json({ success: false, error: authResult.error, requestId: reqId });
+      }
+
+      const bodyPhone10 = body.phone ? normalizePhone10(String(body.phone)) : '';
+      if (authResult.mode === 'firebase' && bodyPhone10 && bodyPhone10 !== authResult.identity.phoneDigits10) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: Submitted mobile number does not match your verified OTP mobile number.',
+          requestId: reqId,
+        });
+      }
+
+      const phone10 = authResult.mode === 'firebase' ? authResult.identity.phoneDigits10 : bodyPhone10;
+      const bodyEmail = body.email ? String(body.email).trim().toLowerCase() : '';
+
+      if (!phone10 && (authResult.mode !== 'admin' || !bodyEmail)) {
+        return res.status(400).json({ success: false, error: 'A verified mobile number is required to update profile.' });
       }
 
       const cleanName = body.name !== undefined ? String(body.name).trim() : '';
-      const cleanPhone = body.phone !== undefined ? String(body.phone).replace(/\D/g, '').slice(-10) : '';
       const cleanCity = body.city !== undefined ? String(body.city).trim() : '';
 
-      if (body.name === undefined && body.phone === undefined && body.city === undefined) {
+      if (body.name === undefined && body.city === undefined && body.email === undefined && body.phone === undefined) {
         return res.status(400).json({ success: false, error: 'No fields provided to update.' });
       }
 
-      const custId = `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const firebaseUid = authResult.mode === 'firebase' ? authResult.identity.uid : '';
+      const custId = firebaseUid || `cust-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-      // Upsert so saving profile/phone works cleanly even if /customers/sync has not run yet
-      await db.execute({
-        sql: `
-          INSERT INTO customers (id, email, name, phone, city, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-          ON CONFLICT(email) DO UPDATE SET
-            name = CASE WHEN excluded.name IS NOT NULL AND excluded.name != '' THEN excluded.name ELSE customers.name END,
-            phone = CASE WHEN excluded.phone IS NOT NULL AND excluded.phone != '' THEN excluded.phone ELSE customers.phone END,
-            city = CASE WHEN excluded.city IS NOT NULL AND excluded.city != '' THEN excluded.city ELSE customers.city END,
-            updated_at = CURRENT_TIMESTAMP;
-        `,
-        args: [
-          custId,
-          email,
-          cleanName || null,
-          cleanPhone || null,
-          cleanCity || 'Hyderabad',
-        ],
-      });
+      let existingRes = phone10
+        ? await db.execute({
+            sql: `SELECT id FROM customers WHERE phone = ? OR replace(replace(replace(phone, ' ', ''), '+', ''), '-', '') LIKE ? LIMIT 1;`,
+            args: [phone10, `%${phone10}`],
+          })
+        : await db.execute({
+            sql: `SELECT id FROM customers WHERE LOWER(email) = ? LIMIT 1;`,
+            args: [bodyEmail],
+          });
 
-      // Retroactively bind historical phone bookings to this Google account email
-      if (cleanPhone && cleanPhone.length >= 10) {
+      if (existingRes.rows.length > 0) {
         await db.execute({
           sql: `
-            UPDATE bookings
-            SET customer_email = ?,
-                customer_id = COALESCE(customer_id, ?)
-            WHERE (customer_phone LIKE ? OR replace(replace(customer_phone, ' ', ''), '+', '') LIKE ?)
-              AND (customer_email IS NULL OR customer_email = '');
+            UPDATE customers SET
+              name = CASE WHEN ? != '' THEN ? ELSE name END,
+              city = CASE WHEN ? != '' THEN ? ELSE city END,
+              email = CASE WHEN ? != '' THEN ? ELSE email END,
+              phone = COALESCE(NULLIF(?, ''), phone),
+              firebase_uid = COALESCE(NULLIF(?, ''), firebase_uid),
+              updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?;
           `,
-          args: [email, custId, `%${cleanPhone}`, `%${cleanPhone}`],
+          args: [
+            cleanName,
+            cleanName,
+            cleanCity,
+            cleanCity,
+            bodyEmail,
+            bodyEmail,
+            phone10,
+            firebaseUid,
+            String(existingRes.rows[0].id),
+          ],
+        });
+      } else {
+        await db.execute({
+          sql: `
+            INSERT INTO customers (id, email, name, phone, city, firebase_uid, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+          `,
+          args: [
+            custId,
+            bodyEmail || null,
+            cleanName || null,
+            phone10 || null,
+            cleanCity || 'Hyderabad',
+            firebaseUid || null,
+          ],
         });
       }
 

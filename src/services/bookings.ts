@@ -2,8 +2,25 @@ import { dbService } from './database';
 import { Booking, BookingStatus, GeoLocation, AdminPricingConfig } from '../types';
 import { apiClient } from './apiClient';
 import { authService } from './auth';
+import { auth } from './firebase';
 
 const MY_BOOKINGS_STORAGE_KEY = 'localdrivers_customer_booking_ids';
+
+async function getOptionalCustomerAuthHeaders(): Promise<Record<string, string>> {
+  const adminHeaders = authService.getAdminAuthHeaders();
+  if (adminHeaders && Object.keys(adminHeaders).length > 0) {
+    return adminHeaders;
+  }
+  try {
+    const idToken = await auth?.currentUser?.getIdToken?.();
+    if (idToken) {
+      return { Authorization: `Bearer ${idToken}` };
+    }
+  } catch {
+    // Fallback gracefully
+  }
+  return {};
+}
 
 // Parse ISO-8601 or SQLite 'YYYY-MM-DD HH:MM:SS' (UTC) timestamps accurately across all timezones
 export function parseUtcTimestampMs(ts?: string): number {
@@ -93,9 +110,11 @@ export const bookingsService = {
     const cleanPhoneDigits = phone.replace(/\D/g, '').slice(-10);
     if (!cleanPhoneDigits || cleanPhoneDigits.length < 10) return [];
 
+    const headers = await getOptionalCustomerAuthHeaders();
     const res = await apiClient.get<{ bookings: Booking[] }>(
       `/api/bookings?phone=${encodeURIComponent(cleanPhoneDigits)}`,
       {
+        headers,
         fallbackErrorMessage: 'Unable to retrieve live bookings for customer.',
       }
     );
@@ -226,6 +245,7 @@ export const bookingsService = {
     bookingInput: Omit<Booking, 'id' | 'createdAt' | 'updatedAt' | 'status'>
   ): Promise<{ success: boolean; booking?: Booking; error?: string }> {
     const idempotencyKey = `bkg-idem-${bookingInput.driverId}-${bookingInput.customerPhone.replace(/\D/g, '')}-${Date.now()}`;
+    const headers = await getOptionalCustomerAuthHeaders();
 
     const res = await apiClient.post<{ success: boolean; booking?: Booking; error?: string }>(
       '/api/bookings',
@@ -234,6 +254,7 @@ export const bookingsService = {
         idempotencyKey,
       },
       {
+        headers,
         fallbackErrorMessage: 'Could not submit your booking right now. Please try again.',
       }
     );

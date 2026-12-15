@@ -933,25 +933,40 @@ export default async function handler(req: any, res: any) {
           ],
         });
 
-        // Automatically maintain Customer profile record in database
-        if (cleanCustomerEmail) {
+        // Automatically maintain Customer profile record in database keyed by normalized 10-digit phone
+        const cleanCustPhone10 = String(customerPhone || '').replace(/\D/g, '').slice(-10);
+        if (cleanCustPhone10.length >= 10 || cleanCustomerEmail) {
           try {
-            const custId = cleanCustomerId || `cust-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-            await db.execute({
-              sql: `
-                INSERT INTO customers (id, email, name, phone, updated_at)
-                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-                ON CONFLICT(email) DO UPDATE SET
-                  name = COALESCE(customers.name, excluded.name),
-                  phone = COALESCE(excluded.phone, customers.phone),
-                  updated_at = CURRENT_TIMESTAMP;
-              `,
-              args: [custId, cleanCustomerEmail, customerName || 'Customer', customerPhone || null]
-            });
-            if (customerPhone) {
+            const existingCust = cleanCustPhone10.length >= 10
+              ? await db.execute({
+                  sql: `SELECT id FROM customers WHERE phone = ? OR replace(replace(replace(phone, ' ', ''), '+', ''), '-', '') LIKE ? LIMIT 1;`,
+                  args: [cleanCustPhone10, `%${cleanCustPhone10}`],
+                })
+              : await db.execute({
+                  sql: `SELECT id FROM customers WHERE LOWER(email) = ? LIMIT 1;`,
+                  args: [cleanCustomerEmail],
+                });
+
+            if (existingCust.rows.length > 0) {
               await db.execute({
-                sql: `UPDATE bookings SET customer_email = ? WHERE customer_phone = ? AND (customer_email IS NULL OR customer_email = '');`,
-                args: [cleanCustomerEmail, customerPhone]
+                sql: `
+                  UPDATE customers SET
+                    name = COALESCE(NULLIF(name, ''), ?),
+                    phone = COALESCE(NULLIF(phone, ''), ?),
+                    email = COALESCE(email, NULLIF(?, '')),
+                    updated_at = CURRENT_TIMESTAMP
+                  WHERE id = ?;
+                `,
+                args: [customerName || 'Customer', cleanCustPhone10 || null, cleanCustomerEmail || '', String(existingCust.rows[0].id)],
+              });
+            } else {
+              const custId = cleanCustomerId || `cust-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+              await db.execute({
+                sql: `
+                  INSERT INTO customers (id, email, name, phone, updated_at)
+                  VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP);
+                `,
+                args: [custId, cleanCustomerEmail || null, customerName || 'Customer', cleanCustPhone10 || null],
               });
             }
           } catch (custErr: any) {

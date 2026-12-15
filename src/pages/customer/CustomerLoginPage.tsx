@@ -5,7 +5,7 @@ import {
   ArrowLeft, Users, Star, PhoneCall 
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { GoogleAuthButton } from '../../components/common/GoogleAuthButton';
+import { PhoneOtpAuthBox } from '../../components/common/PhoneOtpAuthBox';
 
 export const CustomerLoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -13,7 +13,7 @@ export const CustomerLoginPage: React.FC = () => {
 
   useEffect(() => {
     if (isLoaded && isSignedIn) {
-      navigate('/customer/profile');
+      navigate('/customer/profile', { replace: true });
     }
   }, [isLoaded, isSignedIn, navigate]);
 
@@ -35,7 +35,7 @@ export const CustomerLoginPage: React.FC = () => {
             </div>
             <h1 className="text-2xl font-black text-slate-900">Customer Sign In</h1>
             <p className="text-xs text-slate-500 mt-1">
-              Sign in with your Google account to manage your rides, profile, and trip records
+              Sign in with your mobile number & SMS OTP to manage your rides, profile, and trip records
             </p>
           </div>
 
@@ -63,10 +63,10 @@ export const CustomerLoginPage: React.FC = () => {
             </div>
           </div>
 
-          <GoogleAuthButton
-            label="Continue with Google"
+          <PhoneOtpAuthBox
+            label="Send Login OTP"
+            verifyLabel="Verify & Sign In"
             redirectUrl="/customer/profile"
-            mode="auto"
           />
 
           <div className="mt-6 pt-5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-semibold">

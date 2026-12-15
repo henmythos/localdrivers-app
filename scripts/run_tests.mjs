@@ -1620,7 +1620,7 @@ async function main() {
     const testCustEmail = `customer_${runId}@gmail.com`;
     const custSyncReq = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: {
         email: testCustEmail,
         name: 'Google Customer Test',
@@ -1644,7 +1644,7 @@ async function main() {
     const custProfRes = createMockRes();
     await custProfileHandler({
       method: 'GET',
-      headers: {},
+      headers: { 'authorization': `Bearer ${adminToken}` },
       url: `/api/customers/profile?email=${encodeURIComponent(testCustEmail)}`
     }, custProfRes);
     if (custProfRes.statusCode !== 200 || !custProfRes.body?.success || custProfRes.body?.customer?.email !== testCustEmail) {
@@ -1734,12 +1734,12 @@ async function main() {
       throw new Error(`Unified drivers router failed: HTTP ${driversTestRes.statusCode}`);
     }
 
-    // Verify Unified Router: api/customers.ts routes /api/customers/profile
+    // Verify Unified Router: api/customers.ts routes /api/customers/profile (and enforces auth)
     const customersUnified = await loadHandler('api/customers.ts');
     const custTestRes = createMockRes();
     await customersUnified({ method: 'GET', url: '/api/customers/profile', query: { action: 'profile' } }, custTestRes);
-    if (custTestRes.statusCode !== 400 && custTestRes.statusCode !== 404) {
-      throw new Error(`Unified customers router failed: HTTP ${custTestRes.statusCode}`);
+    if (custTestRes.statusCode !== 401) {
+      throw new Error(`Unified customers router auth guard failed: expected 401, got HTTP ${custTestRes.statusCode}`);
     }
 
     console.log(`[PASS] 57. Vercel Function Optimization: Verified ${apiFiles.length}/12 functions (Hobby plan compliant) and tested unified routers.`);
@@ -1757,7 +1757,7 @@ async function main() {
     const upsertProfRes = createMockRes();
     await custProfileHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: { email: freshCustEmail, name: 'Fresh Google User', phone: freshCustPhone, city: 'Hyderabad' }
     }, upsertProfRes);
     if (upsertProfRes.statusCode !== 200 || !upsertProfRes.body?.success) {
@@ -1767,7 +1767,7 @@ async function main() {
     const fetchUpsertedRes = createMockRes();
     await custProfileHandler({
       method: 'GET',
-      headers: {},
+      headers: { 'authorization': `Bearer ${adminToken}` },
       url: `/api/customers/profile?email=${encodeURIComponent(freshCustEmail)}`
     }, fetchUpsertedRes);
     if (
@@ -1784,7 +1784,12 @@ async function main() {
     // 59. Security Guard: Reject Forged/Unsigned Firebase ID Tokens on Admin Login, Driver Login & Register
     const adminLoginHandler = await loadHandler('api/admin/login.ts');
     const driverLoginHandler = await loadHandler('api/drivers/login.ts');
-    const forgedPayload = Buffer.from(JSON.stringify({ email: 'localdrivers.in@gmail.com', aud: 'localdrivers26', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');
+    const forgedPayload = Buffer.from(JSON.stringify({
+      email: 'localdrivers.in@gmail.com',
+      aud: 'localdrivers26',
+      iss: 'https://securetoken.google.com/localdrivers26',
+      exp: Math.floor(Date.now() / 1000) + 3600
+    })).toString('base64url');
     const forgedJwt = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${forgedPayload}.forged_invalid_signature`;
 
     const forgedAdminRes = createMockRes();
@@ -2025,6 +2030,334 @@ async function main() {
 
     console.log(`[PASS] 62. Ride Notifications & Mark Read: Verified driver booking alert, customer accept/start/complete alerts, and unread counter reset.`);
     passed++;
+
+    // 63. Customer Firebase Mobile OTP Token Security, Auto-Creation (Nullable Email) & Duplicate Prevention
+    const otpCustPhone10 = `98${String(runId).slice(-8)}`.padEnd(10, '1');
+    const otpCustE164 = `+91${otpCustPhone10}`;
+    const spoofCustPhone10 = `99${String(runId).slice(-8)}`.padEnd(10, '2');
+    const otpEmailOnlyCust = `email_only_${runId}@gmail.com`;
+
+    const validCustPayload = Buffer.from(JSON.stringify({
+      phone_number: otpCustE164,
+      aud: 'localdrivers26',
+      iss: 'https://securetoken.google.com/localdrivers26',
+      sub: `fb_phone_uid_${runId}`,
+      exp: Math.floor(Date.now() / 1000) + 3600
+    })).toString('base64url');
+    const mockValidFirebaseJwt = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${validCustPayload}.valid_mock_sig`;
+
+    const emailOnlyPayload = Buffer.from(JSON.stringify({
+      email: otpEmailOnlyCust,
+      aud: 'localdrivers26',
+      iss: 'https://securetoken.google.com/localdrivers26',
+      sub: `fb_email_uid_${runId}`,
+      exp: Math.floor(Date.now() / 1000) + 3600
+    })).toString('base64url');
+    const mockEmailOnlyJwt = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${emailOnlyPayload}.sig`;
+
+    const wrongAudPayload = Buffer.from(JSON.stringify({
+      phone_number: otpCustE164,
+      aud: 'wrong-project',
+      iss: 'https://securetoken.google.com/localdrivers26',
+      exp: Math.floor(Date.now() / 1000) + 3600
+    })).toString('base64url');
+    const wrongAudJwt = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${wrongAudPayload}.sig`;
+
+    const expiredPayload = Buffer.from(JSON.stringify({
+      phone_number: otpCustE164,
+      aud: 'localdrivers26',
+      iss: 'https://securetoken.google.com/localdrivers26',
+      exp: Math.floor(Date.now() / 1000) - 60
+    })).toString('base64url');
+    const expiredJwt = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${expiredPayload}.sig`;
+
+    const otpDrvPhone10 = `97${String(runId).slice(-8)}`.padEnd(10, '3');
+    const otpDrvE164 = `+91${otpDrvPhone10}`;
+    const validDrvPayload = Buffer.from(JSON.stringify({
+      phone_number: otpDrvE164,
+      aud: 'localdrivers26',
+      iss: 'https://securetoken.google.com/localdrivers26',
+      sub: `fb_drv_uid_${runId}`,
+      exp: Math.floor(Date.now() / 1000) + 3600
+    })).toString('base64url');
+    const mockValidDriverOtpJwt = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${validDrvPayload}.valid_drv_sig`;
+
+    // Unauthenticated & malformed token requests MUST be rejected with HTTP 401
+    const unauthSyncRes = createMockRes();
+    await custSyncHandler({ method: 'POST', headers: { 'content-type': 'application/json' }, body: { phone: otpCustPhone10 } }, unauthSyncRes);
+    if (unauthSyncRes.statusCode !== 401) {
+      throw new Error(`Security flaw: Unauthenticated /api/customers/sync allowed (HTTP ${unauthSyncRes.statusCode})`);
+    }
+
+    const wrongAudRes = createMockRes();
+    await custSyncHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${wrongAudJwt}` },
+      body: { phone: otpCustPhone10 }
+    }, wrongAudRes);
+    if (wrongAudRes.statusCode !== 401) {
+      throw new Error(`Security flaw: Wrong-audience Firebase token NOT rejected (HTTP ${wrongAudRes.statusCode})`);
+    }
+
+    const expiredRes = createMockRes();
+    await custSyncHandler({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${expiredJwt}` },
+      body: { phone: otpCustPhone10 }
+    }, expiredRes);
+    if (expiredRes.statusCode !== 401) {
+      throw new Error(`Security flaw: Expired Firebase token NOT rejected (HTTP ${expiredRes.statusCode})`);
+    }
+
+    // Intercept Identity Toolkit lookup inside test harness ONLY to verify full Phone OTP token flow
+    const originalFetch = globalThis.fetch;
+    let otpDrvRegId = null;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+        const parsedReq = JSON.parse(String(init?.body || '{}'));
+        if (parsedReq.idToken === mockValidFirebaseJwt) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              users: [{
+                localId: `fb_phone_uid_${runId}`,
+                phoneNumber: otpCustE164,
+                displayName: 'New OTP Rider'
+              }]
+            })
+          };
+        }
+        if (parsedReq.idToken === mockValidDriverOtpJwt) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              users: [{
+                localId: `fb_drv_uid_${runId}`,
+                phoneNumber: otpDrvE164,
+                displayName: 'OTP Driver Partner'
+              }]
+            })
+          };
+        }
+        if (parsedReq.idToken === mockEmailOnlyJwt) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              users: [{
+                localId: `fb_email_uid_${runId}`,
+                email: otpEmailOnlyCust,
+                emailVerified: true,
+                displayName: 'Email Only User'
+              }]
+            })
+          };
+        }
+        return { ok: false, status: 400, json: async () => ({ error: { message: 'INVALID_ID_TOKEN' } }) };
+      }
+      return originalFetch(url, init);
+    };
+
+    try {
+      // Email-only token without verified phone_number MUST be rejected (Phone OTP is the ONLY auth method)
+      const emailOnlySyncRes = createMockRes();
+      await custSyncHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockEmailOnlyJwt}` },
+        body: { email: otpEmailOnlyCust, phone: otpCustPhone10 }
+      }, emailOnlySyncRes);
+      if (emailOnlySyncRes.statusCode !== 401) {
+        throw new Error(`Security flaw: Email-only Firebase token without phoneNumber accepted (HTTP ${emailOnlySyncRes.statusCode})`);
+      }
+
+      // First-time phone customer auto-creation without email (verifies nullable email schema migration)
+      const firstSyncRes = createMockRes();
+      await custSyncHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        body: { name: 'New OTP Rider', firebaseUid: `fb_phone_uid_${runId}` }
+      }, firstSyncRes);
+      if (firstSyncRes.statusCode !== 200 || firstSyncRes.body?.customer?.phone !== otpCustPhone10) {
+        throw new Error(`Verified OTP customer first sync failed: ${JSON.stringify(firstSyncRes.body)}`);
+      }
+
+      // Repeat login with formatted +91 phone -> MUST NOT create duplicate row
+      const secondSyncRes = createMockRes();
+      await custSyncHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        body: { phone: `+91 ${otpCustPhone10}`, name: 'New OTP Rider', firebaseUid: `fb_phone_uid_${runId}` }
+      }, secondSyncRes);
+      if (secondSyncRes.statusCode !== 200) {
+        throw new Error(`Verified OTP customer repeat sync failed: ${JSON.stringify(secondSyncRes.body)}`);
+      }
+
+      const dupCheck = await db.execute({
+        sql: `SELECT COUNT(*) as c FROM customers WHERE phone = ?;`,
+        args: [otpCustPhone10]
+      });
+      if (Number(dupCheck.rows[0].c) !== 1) {
+        throw new Error(`Duplicate customer rows detected for ${otpCustPhone10}: ${dupCheck.rows[0].c}`);
+      }
+
+      // Cross-account phone spoofing MUST be rejected with HTTP 403
+      const spoofSyncRes = createMockRes();
+      await custSyncHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        body: { phone: spoofCustPhone10 }
+      }, spoofSyncRes);
+      if (spoofSyncRes.statusCode !== 403) {
+        throw new Error(`Security flaw: Cross-phone spoofing NOT rejected with 403 (HTTP ${spoofSyncRes.statusCode})`);
+      }
+
+      const spoofProfRes = createMockRes();
+      await custProfileHandler({
+        method: 'GET',
+        headers: { 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        url: `/api/customers/profile?phone=${encodeURIComponent(spoofCustPhone10)}`
+      }, spoofProfRes);
+      if (spoofProfRes.statusCode !== 403) {
+        throw new Error(`Security flaw: Cross-phone profile read NOT rejected with 403 (HTTP ${spoofProfRes.statusCode})`);
+      }
+
+      // Authenticated customer can read own profile by phone (with nullable email)
+      const ownProfRes = createMockRes();
+      await custProfileHandler({
+        method: 'GET',
+        headers: { 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        url: `/api/customers/profile?phone=${encodeURIComponent(otpCustPhone10)}`
+      }, ownProfRes);
+      if (ownProfRes.statusCode !== 200 || ownProfRes.body?.customer?.phone !== otpCustPhone10) {
+        throw new Error(`Authenticated OTP customer profile fetch failed: ${JSON.stringify(ownProfRes.body)}`);
+      }
+
+      console.log(`[PASS] 63. Customer Phone OTP Security & Nullable Email Schema: Verified Phone-OTP-only tokens, email-less profile sync, zero duplicates, and 403 phone-spoofing block.`);
+      passed++;
+
+      // 64. Driver Phone OTP Onboarding Registration, Spoof Rejection & Login Lifecycle
+      const regHandler = await loadHandler('api/drivers/register.ts');
+      const drvLoginHandler = await loadHandler('api/drivers/login.ts');
+      const drvApproveHandler = await loadHandler('api/admin/approve.ts');
+
+      const spoofRegRes = createMockRes();
+      await regHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidDriverOtpJwt}` },
+        body: { name: 'Spoof Attempt Driver', phone: spoofCustPhone10 }
+      }, spoofRegRes);
+      if (spoofRegRes.statusCode !== 403) {
+        throw new Error(`Security flaw: Driver registration phone spoofing NOT rejected with 403 (HTTP ${spoofRegRes.statusCode})`);
+      }
+
+      const otpRegRes = createMockRes();
+      await regHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidDriverOtpJwt}` },
+        body: { name: 'OTP Driver Partner', phone: otpDrvPhone10, area: 'Madhapur', city: 'Hyderabad' }
+      }, otpRegRes);
+      if (otpRegRes.statusCode !== 200 || !otpRegRes.body?.driverId) {
+        throw new Error(`Driver OTP onboarding failed: ${JSON.stringify(otpRegRes.body)}`);
+      }
+      otpDrvRegId = otpRegRes.body.driverId;
+
+      const pendingOtpLoginRes = createMockRes();
+      await drvLoginHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidDriverOtpJwt}` },
+        body: { idToken: mockValidDriverOtpJwt }
+      }, pendingOtpLoginRes);
+      if (pendingOtpLoginRes.statusCode !== 403 || pendingOtpLoginRes.body?.status !== 'Pending') {
+        throw new Error(`Expected Pending 403 for unapproved OTP driver login, got ${pendingOtpLoginRes.statusCode}`);
+      }
+
+      const approveOtpRes = createMockRes();
+      await drvApproveHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
+        body: { driverId: otpDrvRegId }
+      }, approveOtpRes);
+      if (approveOtpRes.statusCode !== 200) {
+        throw new Error(`Admin approval for OTP driver failed: ${JSON.stringify(approveOtpRes.body)}`);
+      }
+
+      const approvedOtpLoginRes = createMockRes();
+      await drvLoginHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidDriverOtpJwt}` },
+        body: { idToken: mockValidDriverOtpJwt }
+      }, approvedOtpLoginRes);
+      if (approvedOtpLoginRes.statusCode !== 200 || !approvedOtpLoginRes.body?.success || approvedOtpLoginRes.body?.driver?.id !== otpDrvRegId) {
+        throw new Error(`Approved OTP driver login failed: ${JSON.stringify(approvedOtpLoginRes.body)}`);
+      }
+
+      console.log(`[PASS] 64. Driver Phone OTP Onboarding & Login: Enforced token-bound phone registration (403 on spoof), Pending gate, and verified OTP login after approval.`);
+      passed++;
+
+      // 65. Admin 2-Factor Authorization Security (Verified ADMIN_PHONE OTP + Admin Credentials)
+      const adminHandler2fa = await loadHandler('api/admin/login.ts');
+      const prevAdminPhone = process.env.ADMIN_PHONE;
+      process.env.ADMIN_PHONE = otpCustPhone10;
+      try {
+        // Phone OTP alone (without username/password) MUST NEVER grant Admin access
+        const phoneOnlyAdminRes = createMockRes();
+        await adminHandler2fa({
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: { idToken: mockValidFirebaseJwt }
+        }, phoneOnlyAdminRes);
+        if (phoneOnlyAdminRes.statusCode !== 400) {
+          throw new Error(`Security flaw: Phone OTP alone not rejected with 400 (HTTP ${phoneOnlyAdminRes.statusCode})`);
+        }
+
+        // Credentials alone (without Phone OTP token while ADMIN_PHONE configured) MUST fail
+        const credsOnlyAdminRes = createMockRes();
+        await adminHandler2fa({
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: { username: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD }
+        }, credsOnlyAdminRes);
+        if (credsOnlyAdminRes.statusCode !== 401) {
+          throw new Error(`Security flaw: Credentials without Admin Phone OTP not rejected with 401 (HTTP ${credsOnlyAdminRes.statusCode})`);
+        }
+
+        // Unauthorized phone + valid Admin credentials MUST fail with 403
+        const wrongPhoneAdminRes = createMockRes();
+        await adminHandler2fa({
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: { username: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD, idToken: mockValidDriverOtpJwt }
+        }, wrongPhoneAdminRes);
+        if (wrongPhoneAdminRes.statusCode !== 403) {
+          throw new Error(`Security flaw: Wrong phone with admin credentials not rejected with 403 (HTTP ${wrongPhoneAdminRes.statusCode})`);
+        }
+
+        // Authorized ADMIN_PHONE OTP + valid Admin credentials MUST succeed
+        const valid2faAdminRes = createMockRes();
+        await adminHandler2fa({
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: { username: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD, idToken: mockValidFirebaseJwt }
+        }, valid2faAdminRes);
+        if (valid2faAdminRes.statusCode !== 200 || !valid2faAdminRes.body?.token) {
+          throw new Error(`Valid Admin 2FA login failed: ${JSON.stringify(valid2faAdminRes.body)}`);
+        }
+      } finally {
+        if (prevAdminPhone === undefined) delete process.env.ADMIN_PHONE;
+        else process.env.ADMIN_PHONE = prevAdminPhone;
+      }
+
+      console.log(`[PASS] 65. Admin 2FA Authorization: Verified Phone-OTP-only blocked (400), creds-without-OTP blocked (401), non-admin phone blocked (403), and 2FA granted (200).`);
+      passed++;
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (otpDrvRegId) {
+        try { await db.execute({ sql: `DELETE FROM drivers WHERE id = ?;`, args: [otpDrvRegId] }); } catch {}
+      }
+      try { await db.execute({ sql: `DELETE FROM customers WHERE phone = ?;`, args: [otpCustPhone10] }); } catch {}
+    }
 
     // Clean up test records
     await db.execute({ sql: `DELETE FROM device_tokens WHERE token = ?;`, args: [testFcmToken] });

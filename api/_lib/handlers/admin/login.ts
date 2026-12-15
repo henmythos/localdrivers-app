@@ -1,4 +1,4 @@
-import { generateAdminToken, cleanEnvValue, getAuthSecret, verifyFirebaseIdToken } from '../../auth.js';
+import { generateAdminToken, cleanEnvValue, getAuthSecret, normalizePhone10, verifyFirebasePhoneToken, extractBearerOrBodyToken } from '../../auth.js';
 
 export default async function handler(req: any, res: any) {
   const reqId = `adm-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -22,40 +22,55 @@ export default async function handler(req: any, res: any) {
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
+    const configuredAdminUser = cleanEnvValue(process.env.ADMIN_USERNAME);
+    const configuredAdminPass = cleanEnvValue(process.env.ADMIN_PASSWORD);
+    const configuredAdminPhones = (
+      cleanEnvValue(process.env.ADMIN_PHONES) || cleanEnvValue(process.env.ADMIN_PHONE)
+    )
+      .split(',')
+      .map((p) => normalizePhone10(p))
+      .filter((p) => p.length === 10);
+    const authSecret = getAuthSecret();
 
-    // 1. Firebase / Google Sign-In: Cryptographically verify ID token and authorize localdrivers.in@gmail.com
-    const authToken = body.firebaseToken || body.idToken || body.clerkToken;
-    if (authToken && typeof authToken === 'string') {
-      const verified = await verifyFirebaseIdToken(authToken);
-      if (!verified) {
+    const rawToken = extractBearerOrBodyToken(req, body);
+
+    // 1. Firebase Mobile OTP verification when a Firebase ID token is presented OR ADMIN_PHONE is enforced
+    if (rawToken) {
+      const phoneCheck = await verifyFirebasePhoneToken(req, body);
+      if (!phoneCheck.ok) {
         return res.status(401).json({
           success: false,
-          error: 'Invalid or expired Google authentication token. Please sign in again.',
+          error: phoneCheck.error,
           requestId: reqId,
         });
       }
 
-      if (verified.email === 'localdrivers.in@gmail.com') {
-        const token = generateAdminToken('localdrivers.in@gmail.com');
-        return res.status(200).json({
-          success: true,
-          token,
-          admin: {
-            username: 'localdrivers.in@gmail.com',
-            role: 'ADMIN',
-          },
+      if (configuredAdminPhones.length === 0) {
+        return res.status(403).json({
+          success: false,
+          error: 'Administrator phone allowlist (ADMIN_PHONE) is not configured on the server.',
           requestId: reqId,
         });
       }
 
-      return res.status(403).json({
+      if (!configuredAdminPhones.includes(phoneCheck.identity.phoneDigits10)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: This mobile number is not authorized for Administrator access.',
+          requestId: reqId,
+        });
+      }
+    } else if (configuredAdminPhones.length > 0 && body.username && body.password) {
+      // If ADMIN_PHONE is configured in production, require verified Phone OTP alongside credentials
+      return res.status(401).json({
         success: false,
-        error: 'Forbidden: Only localdrivers.in@gmail.com is authorized as Administrator.',
+        error: 'Administrator Mobile OTP verification is required along with your User ID and Password.',
         requestId: reqId,
       });
     }
 
-    const rawUser = body.username || body.userId || body.user || body.identifier || body.email || '';
+    // 2. Always require explicit Admin User ID + Password (Phone OTP alone never grants Admin access)
+    const rawUser = body.username || body.userId || body.user || body.identifier || '';
     const rawPass = body.password || '';
 
     const cleanUser = String(rawUser).trim().toLowerCase();
@@ -69,10 +84,6 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    const configuredAdminUser = cleanEnvValue(process.env.ADMIN_USERNAME);
-    const configuredAdminPass = cleanEnvValue(process.env.ADMIN_PASSWORD);
-    const authSecret = getAuthSecret();
-
     if (!configuredAdminUser || !configuredAdminPass || !authSecret) {
       console.error(`[Admin Auth Configuration Error ${reqId}]: Server admin credentials or ADMIN_JWT_SECRET missing or unconfigured.`);
       return res.status(500).json({
@@ -82,12 +93,7 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    // Strict identity match: only the explicitly configured administrator account is permitted.
-    // Undocumented aliases ('admin', 'ranjith') are strictly disallowed.
     const isUserMatch = cleanUser === configuredAdminUser.toLowerCase();
-
-    // Strict password match: strictly case-sensitive comparison.
-    // Case-insensitivity and backdoors ('admin123') are strictly disallowed.
     const isPassMatch = cleanPass === configuredAdminPass;
 
     if (!isUserMatch || !isPassMatch) {
@@ -98,7 +104,6 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    // Generate cryptographically signed JWT for authenticated admin
     const token = generateAdminToken(configuredAdminUser);
 
     return res.status(200).json({

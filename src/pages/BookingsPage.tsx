@@ -2,48 +2,41 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { 
   Calendar, MapPin, Clock, Navigation, Phone, ShieldCheck, ChevronRight, 
-  RefreshCw, Car, Lock, Search, LogOut, CheckCircle2, ShieldAlert, User, Mail 
+  RefreshCw, Car, Lock, LogOut, CheckCircle2, ShieldAlert, User, Mail 
 } from 'lucide-react';
 import { Booking, BookingStatus } from '../types';
 import { bookingsService } from '../services/bookings';
 import { dbService } from '../services/database';
 import { useAuth } from '../context/AuthContext';
-import { GoogleAuthButton } from '../components/common/GoogleAuthButton';
+import { PhoneOtpAuthBox } from '../components/common/PhoneOtpAuthBox';
 
 export const BookingsPage: React.FC = () => {
-  const { user, isSignedIn } = useAuth();
+  const { user, isSignedIn, signOut } = useAuth();
+  const signedInPhone10 = (user?.phoneDigits10 || user?.phoneNumber || '').replace(/\D/g, '').slice(-10);
   const [customerPhone, setCustomerPhone] = useState<string>(
-    localStorage.getItem('localdrivers_verified_customer_phone') || ''
+    signedInPhone10 || localStorage.getItem('localdrivers_verified_customer_phone') || ''
   );
-  const [inputPhone, setInputPhone] = useState<string>('');
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
-  const customerEmail = user?.primaryEmailAddress?.emailAddress?.toLowerCase() || '';
+  useEffect(() => {
+    if (signedInPhone10 && signedInPhone10 !== customerPhone) {
+      setCustomerPhone(signedInPhone10);
+      localStorage.setItem('localdrivers_verified_customer_phone', signedInPhone10);
+    }
+  }, [signedInPhone10]);
 
   const loadBookings = async (phoneToUse?: string) => {
     dbService.cleanupDuplicateBookings();
-    const targetPhone = phoneToUse !== undefined ? phoneToUse : customerPhone;
+    const targetPhone = (phoneToUse !== undefined ? phoneToUse : (signedInPhone10 || customerPhone)).replace(/\D/g, '').slice(-10);
     setIsLoading(true);
 
     try {
       let merged: Booking[] = [];
       const seenIds = new Set<string>();
 
-      // 1. Fetch by Google email if customer is signed in
-      if (customerEmail) {
-        const byEmail = await bookingsService.getBookingsByCustomerEmailAsync(customerEmail);
-        for (const b of byEmail) {
-          if (!seenIds.has(b.id)) {
-            seenIds.add(b.id);
-            merged.push(b);
-          }
-        }
-      }
-
-      // 2. Fetch by Phone Number if available
-      if (targetPhone.trim().length >= 10) {
+      // Fetch by Verified / Active Phone Number
+      if (targetPhone.length >= 10) {
         const byPhone = await bookingsService.getBookingsByCustomerPhoneAsync(targetPhone);
         for (const b of byPhone) {
           if (!seenIds.has(b.id)) {
@@ -53,9 +46,9 @@ export const BookingsPage: React.FC = () => {
         }
       }
 
-      // 3. Fallback to local stored customer bookings if neither returned server rows
+      // Fallback to local stored customer bookings if server returned no rows
       if (merged.length === 0) {
-        const local = targetPhone.trim().length >= 10 
+        const local = targetPhone.length >= 10 
           ? bookingsService.getBookingsByCustomerPhone(targetPhone)
           : bookingsService.getCustomerBookings();
         merged = local;
@@ -76,7 +69,7 @@ export const BookingsPage: React.FC = () => {
     });
     // Poll every 5 seconds for status changes (e.g. driver accepted)
     const pollInterval = setInterval(() => {
-      if (customerEmail || customerPhone.trim().length >= 10) {
+      if (signedInPhone10 || customerPhone.trim().length >= 10) {
         loadBookings();
       }
     }, 5000);
@@ -85,29 +78,16 @@ export const BookingsPage: React.FC = () => {
       unsubscribe();
       clearInterval(pollInterval);
     };
-  }, [customerPhone, customerEmail]);
-
-  const handleVerifyPhone = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-
-    const clean = inputPhone.replace(/\D/g, '');
-    if (!clean || clean.length < 10) {
-      setError('Please enter a valid 10-digit mobile number');
-      return;
-    }
-
-    localStorage.setItem('localdrivers_verified_customer_phone', clean);
-    setCustomerPhone(clean);
-    loadBookings(clean);
-  };
+  }, [customerPhone, signedInPhone10]);
 
   const handleClearSession = () => {
     dbService.cleanupDuplicateBookings();
     localStorage.removeItem('localdrivers_verified_customer_phone');
     setCustomerPhone('');
-    setInputPhone('');
     setBookings([]);
+    if (isSignedIn) {
+      signOut().catch(() => {});
+    }
   };
 
   const getStatusBadge = (status: BookingStatus) => {
@@ -188,8 +168,8 @@ export const BookingsPage: React.FC = () => {
         )}
       </div>
 
-      {/* SECURE LOOKUP GUARD FORM (If Neither Google Signed In nor Phone Stored) */}
-      {!customerEmail && !customerPhone ? (
+      {/* SECURE LOOKUP GUARD FORM (If Mobile OTP Not Verified) */}
+      {!signedInPhone10 && !customerPhone ? (
         <div className="bg-white rounded-3xl p-6 sm:p-10 border border-slate-200/80 shadow-2xl max-w-lg mx-auto text-center space-y-6">
           <div className="w-14 h-14 bg-brand-50 text-brand-600 rounded-2xl flex items-center justify-center mx-auto shadow-inner border border-brand-100">
             <Lock className="w-7 h-7" />
@@ -198,59 +178,27 @@ export const BookingsPage: React.FC = () => {
           <div>
             <h2 className="text-xl font-black text-slate-900">Protected Booking History</h2>
             <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-              Sign in with Google to access all your trips and receipts, or enter your registered <strong>10-digit Mobile Number</strong>.
+              Verify your <strong>Mobile Number via SMS OTP</strong> to securely view your rides, live driver tracking, and trip receipts.
             </p>
           </div>
 
-          {/* Quick Google Sign In */}
-          <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
-            <p className="text-xs font-bold text-slate-800">Have a Google Account?</p>
-            <GoogleAuthButton
-              label="Continue with Google"
-              redirectUrl="/bookings"
-              mode="auto"
-              className="w-full py-3 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-xl text-xs flex items-center justify-center gap-2 transition-all shadow-sm cursor-pointer"
-            />
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="h-px bg-slate-200 flex-1" />
-            <span className="text-[11px] font-bold text-slate-400 uppercase">OR Enter Phone</span>
-            <div className="h-px bg-slate-200 flex-1" />
-          </div>
-
-          {error && (
-            <div className="p-3 bg-red-50 text-red-700 text-xs font-bold rounded-xl border border-red-200">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleVerifyPhone} className="space-y-4">
-            <div className="relative">
-              <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <input
-                type="tel"
-                required
-                value={inputPhone}
-                onChange={e => setInputPhone(e.target.value)}
-                placeholder="Enter 10-digit Mobile Number (e.g. 9988776655)"
-                className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-brand-500 text-xs font-mono font-bold"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-3.5 bg-brand-600 hover:bg-brand-700 text-white font-black text-xs rounded-xl shadow-lg shadow-brand-600/25 transition-all flex items-center justify-center gap-2"
-            >
-              <Search className="w-4 h-4" />
-              Unlock & Access My Private Bookings
-            </button>
-          </form>
+          <PhoneOtpAuthBox
+            label="Send OTP"
+            verifyLabel="Verify & Unlock Bookings"
+            onSuccess={(verifiedUser) => {
+              const p10 = (verifiedUser.phoneDigits10 || verifiedUser.phoneNumber || '').replace(/\D/g, '').slice(-10);
+              if (p10) {
+                localStorage.setItem('localdrivers_verified_customer_phone', p10);
+                setCustomerPhone(p10);
+                loadBookings(p10);
+              }
+            }}
+          />
 
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-left text-[11px] text-slate-500 flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <span>
-              Your phone number is used solely to fetch your specific booking records. No public exposure of customer data.
+              OTP verification protects your booking records and pickup locations from unauthorized access.
             </span>
           </div>
         </div>
@@ -263,14 +211,14 @@ export const BookingsPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-brand-600 shrink-0" />
               <span>
-                {customerEmail ? (
-                  <>Google Account: <strong className="font-bold text-brand-900">{customerEmail}</strong></>
+                {signedInPhone10 ? (
+                  <>OTP Verified Mobile: <strong className="font-mono font-bold text-brand-900">+91 {signedInPhone10}</strong></>
                 ) : (
-                  <>Verified Phone Session: <strong className="font-mono text-brand-900">{customerPhone}</strong></>
+                  <>Customer Mobile Session: <strong className="font-mono text-brand-900">+91 {customerPhone}</strong></>
                 )}
               </span>
             </div>
-            {customerEmail && (
+            {signedInPhone10 && (
               <Link
                 to="/customer/profile"
                 className="text-[11px] font-extrabold text-brand-700 bg-white hover:bg-brand-100 px-3 py-1 rounded-xl border border-brand-200 transition-colors self-start sm:self-auto"

@@ -1,78 +1,84 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { Browser } from '@capacitor/browser';
 import { App as CapApp } from '@capacitor/app';
 
-export const GOOGLE_CLIENT_ID = '1051897287119-f63j3d036r3ksbd28csd3itg8f9paug7.apps.googleusercontent.com';
-
-export interface NativeGoogleSignInResult {
-  idToken: string;
-  email?: string | null;
-  displayName?: string | null;
-  photoUrl?: string | null;
+export interface NativePhoneSendOtpResult {
+  status: 'code_sent' | 'auto_verified';
+  verificationId?: string;
+  uid?: string;
+  phoneNumber?: string | null;
+  idToken?: string;
 }
 
-interface NativeGoogleAuthPlugin {
-  signIn(options?: { serverClientId?: string }): Promise<NativeGoogleSignInResult>;
+export interface NativePhoneVerifyOtpResult {
+  status: 'verified' | 'auto_verified';
+  uid: string;
+  phoneNumber?: string | null;
+  idToken: string;
+}
+
+export interface NativePhoneSessionResult {
+  signedIn: boolean;
+  uid?: string;
+  phoneNumber?: string | null;
+  idToken?: string;
+}
+
+interface NativePhoneAuthPluginInterface {
+  sendOtp(options: { phoneNumber: string; resend?: boolean }): Promise<NativePhoneSendOtpResult>;
+  verifyOtp(options: { verificationId?: string; code: string }): Promise<NativePhoneVerifyOtpResult>;
+  getCurrentSession(options?: { forceRefresh?: boolean }): Promise<NativePhoneSessionResult>;
   signOut(): Promise<{ success: boolean }>;
 }
 
-const NativeGoogleAuth = registerPlugin<NativeGoogleAuthPlugin>('NativeGoogleAuth');
+const NativePhoneAuth = registerPlugin<NativePhoneAuthPluginInterface>('NativePhoneAuth');
 
 export const nativeAuth = {
-  getGoogleClientId(): string {
-    return GOOGLE_CLIENT_ID;
-  },
-
   isNative(): boolean {
     return Capacitor.isNativePlatform();
   },
 
-  /** Triggers in-app native Android Google Sign-In without leaving the app to Chrome. */
-  async signInWithGoogle(): Promise<NativeGoogleSignInResult> {
-    return NativeGoogleAuth.signIn({ serverClientId: GOOGLE_CLIENT_ID });
+  async sendPhoneOtp(phoneNumber: string, resend = false): Promise<NativePhoneSendOtpResult> {
+    return NativePhoneAuth.sendOtp({ phoneNumber, resend });
   },
 
-  async signOutGoogle(): Promise<void> {
-    if (!Capacitor.isNativePlatform()) return;
+  async verifyPhoneOtp(code: string, verificationId?: string): Promise<NativePhoneVerifyOtpResult> {
+    return NativePhoneAuth.verifyOtp({ verificationId, code });
+  },
+
+  async getCurrentPhoneSession(forceRefresh = false): Promise<NativePhoneSessionResult> {
+    if (!Capacitor.isNativePlatform()) {
+      return { signedIn: false };
+    }
     try {
-      await NativeGoogleAuth.signOut();
-    } catch (err) {
-      console.warn('[NativeGoogleAuth] Sign-out notice:', err);
+      return await NativePhoneAuth.getCurrentSession({ forceRefresh });
+    } catch {
+      return { signedIn: false };
     }
   },
 
-  // Setup app URL listener for OAuth deep-link redirects on Android
+  async signOutPhone(): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    try {
+      await NativePhoneAuth.signOut();
+    } catch (err) {
+      console.warn('[NativePhoneAuth] Sign-out notice:', err);
+    }
+  },
+
+  // Setup app URL listener for deep-link notifications / Android App Links
   initDeepLinkListener(onRedirect?: (url: string) => void): () => void {
     if (!Capacitor.isNativePlatform()) {
       return () => {};
     }
 
     const sub = CapApp.addListener('appUrlOpen', async (data) => {
-      // When OAuth completes in external browser / Custom Tab, close the browser
-      try {
-        await Browser.close();
-      } catch {}
-
       if (data.url && onRedirect) {
         onRedirect(data.url);
       }
     });
 
     return () => {
-      sub.then(handle => handle.remove()).catch(() => {});
+      sub.then((handle) => handle.remove()).catch(() => {});
     };
-  },
-
-  // Open OAuth or external authentication URL safely using Chrome Custom Tabs on Android
-  async openAuthUrl(url: string): Promise<void> {
-    if (Capacitor.isNativePlatform()) {
-      await Browser.open({
-        url,
-        windowName: '_system',
-        presentationStyle: 'popover',
-      });
-    } else {
-      window.location.href = url;
-    }
   },
 };

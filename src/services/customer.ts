@@ -1,30 +1,50 @@
 import { apiClient } from './apiClient';
 import { CustomerProfile } from '../types';
 import { authService } from './auth';
+import { auth } from './firebase';
 
 export interface CustomerSyncData {
-  email: string;
+  email?: string;
   name?: string;
   phone?: string;
   avatarUrl?: string;
   city?: string;
   clerkId?: string;
+  firebaseUid?: string;
+}
+
+async function resolveCustomerBearerHeaders(explicitToken?: string | null): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  try {
+    const token = explicitToken || (auth.currentUser ? await auth.currentUser.getIdToken() : null);
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+  } catch {}
+  return headers;
 }
 
 export const customerService = {
-  // Sync customer profile with backend on Google Login
-  async syncCustomerProfileAsync(data: CustomerSyncData): Promise<{ success: boolean; customer?: CustomerProfile; error?: string }> {
+  // Sync customer profile with backend on Google Login (attaches verified Firebase ID token)
+  async syncCustomerProfileAsync(
+    data: CustomerSyncData,
+    idToken?: string | null
+  ): Promise<{ success: boolean; customer?: CustomerProfile; error?: string }> {
     try {
+      const headers = await resolveCustomerBearerHeaders(idToken);
       const res = await apiClient.post<{ success: boolean; customer: CustomerProfile; error?: string }>(
         '/api/customers/sync',
-        data,
         {
+          ...data,
+          firebaseUid: data.firebaseUid || data.clerkId,
+        },
+        {
+          headers,
           fallbackErrorMessage: 'Unable to synchronize customer profile with server.',
         }
       );
 
       if (res.success && res.data?.customer) {
-        // Cache customer profile in local storage
         try {
           localStorage.setItem('localdrivers_customer_profile', JSON.stringify(res.data.customer));
           if (res.data.customer.name) {
@@ -44,12 +64,14 @@ export const customerService = {
   },
 
   // Get customer profile by email
-  async getCustomerProfileAsync(email: string): Promise<CustomerProfile | null> {
+  async getCustomerProfileAsync(email: string, idToken?: string | null): Promise<CustomerProfile | null> {
     if (!email) return null;
     try {
+      const headers = await resolveCustomerBearerHeaders(idToken);
       const res = await apiClient.get<{ success: boolean; customer: CustomerProfile }>(
         `/api/customers/profile?email=${encodeURIComponent(email.trim().toLowerCase())}`,
         {
+          headers,
           fallbackErrorMessage: 'Unable to retrieve customer profile.',
         }
       );
@@ -63,13 +85,18 @@ export const customerService = {
     }
   },
 
-  // Update customer contact phone number or city
-  async updateCustomerProfileAsync(data: { email: string; phone?: string; name?: string; city?: string }): Promise<boolean> {
+  // Update customer contact phone number, name, or city
+  async updateCustomerProfileAsync(
+    data: { email: string; phone?: string; name?: string; city?: string },
+    idToken?: string | null
+  ): Promise<boolean> {
     try {
+      const headers = await resolveCustomerBearerHeaders(idToken);
       const res = await apiClient.post<{ success: boolean; message?: string }>(
         '/api/customers/profile',
         data,
         {
+          headers,
           fallbackErrorMessage: 'Unable to update customer contact details.',
         }
       );

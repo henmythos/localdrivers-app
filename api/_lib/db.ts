@@ -130,7 +130,8 @@ export async function initDb(): Promise<Client> {
       "ALTER TABLE drivers ADD COLUMN living_area TEXT DEFAULT 'Hyderabad';",
       "ALTER TABLE drivers ADD COLUMN outstation_notice_days INTEGER DEFAULT 1;",
       "ALTER TABLE drivers ADD COLUMN payment_link_url TEXT;",
-      "ALTER TABLE drivers ADD COLUMN upi_id TEXT;"
+      "ALTER TABLE drivers ADD COLUMN upi_id TEXT;",
+      "ALTER TABLE drivers ADD COLUMN firebase_uid TEXT;"
     ];
 
     for (const alterSql of safeAddColumns) {
@@ -232,20 +233,53 @@ export async function initDb(): Promise<Client> {
     await db.execute(`CREATE INDEX IF NOT EXISTS idx_bookings_customer_phone ON bookings(customer_phone);`);
     await db.execute(`CREATE INDEX IF NOT EXISTS idx_bookings_customer_email ON bookings(customer_email);`);
 
-    // 4. Customers Table (Customer Profile & Booking Data Records)
+    // 4. Customers Table (Phone-first customer records; email nullable for OTP-only accounts)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS customers (
         id TEXT PRIMARY KEY,
-        email TEXT UNIQUE NOT NULL,
+        email TEXT UNIQUE,
         name TEXT,
         phone TEXT,
         avatar_url TEXT,
         city TEXT DEFAULT 'Hyderabad',
         clerk_id TEXT,
+        firebase_uid TEXT,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    try {
+      await db.execute("ALTER TABLE customers ADD COLUMN firebase_uid TEXT;");
+    } catch {}
+    // Non-destructive upgrade if legacy schema had NOT NULL on customers.email
+    try {
+      const colInfo = await db.execute(`PRAGMA table_info(customers);`);
+      const emailCol = colInfo.rows.find((c: any) => String(c.name) === 'email');
+      if (emailCol && Number(emailCol.notnull) === 1) {
+        await db.execute(`DROP TABLE IF EXISTS customers_migrated;`);
+        await db.execute(`
+          CREATE TABLE customers_migrated (
+            id TEXT PRIMARY KEY,
+            email TEXT UNIQUE,
+            name TEXT,
+            phone TEXT,
+            avatar_url TEXT,
+            city TEXT DEFAULT 'Hyderabad',
+            clerk_id TEXT,
+            firebase_uid TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+          );
+        `);
+        await db.execute(`
+          INSERT INTO customers_migrated (id, email, name, phone, avatar_url, city, clerk_id, firebase_uid, created_at, updated_at)
+          SELECT id, CASE WHEN TRIM(COALESCE(email, '')) = '' THEN NULL ELSE LOWER(TRIM(email)) END, name, phone, avatar_url, city, clerk_id, firebase_uid, created_at, updated_at
+          FROM customers;
+        `);
+        await db.execute(`DROP TABLE customers;`);
+        await db.execute(`ALTER TABLE customers_migrated RENAME TO customers;`);
+      }
+    } catch {}
     await db.execute(`CREATE INDEX IF NOT EXISTS idx_customers_email ON customers(email);`);
     await db.execute(`CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);`);
 
@@ -448,16 +482,46 @@ export async function initDb(): Promise<Client> {
       await dbClient.execute(`
         CREATE TABLE IF NOT EXISTS customers (
           id TEXT PRIMARY KEY,
-          email TEXT UNIQUE NOT NULL,
+          email TEXT UNIQUE,
           name TEXT,
           phone TEXT,
           avatar_url TEXT,
           city TEXT DEFAULT 'Hyderabad',
           clerk_id TEXT,
+          firebase_uid TEXT,
           created_at TEXT DEFAULT CURRENT_TIMESTAMP,
           updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
       `);
+      try { await dbClient.execute("ALTER TABLE customers ADD COLUMN firebase_uid TEXT;"); } catch {}
+      try {
+        const colInfo = await dbClient.execute(`PRAGMA table_info(customers);`);
+        const emailCol = colInfo.rows.find((c: any) => String(c.name) === 'email');
+        if (emailCol && Number(emailCol.notnull) === 1) {
+          await dbClient.execute(`DROP TABLE IF EXISTS customers_migrated;`);
+          await dbClient.execute(`
+            CREATE TABLE customers_migrated (
+              id TEXT PRIMARY KEY,
+              email TEXT UNIQUE,
+              name TEXT,
+              phone TEXT,
+              avatar_url TEXT,
+              city TEXT DEFAULT 'Hyderabad',
+              clerk_id TEXT,
+              firebase_uid TEXT,
+              created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+              updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+          `);
+          await dbClient.execute(`
+            INSERT INTO customers_migrated (id, email, name, phone, avatar_url, city, clerk_id, firebase_uid, created_at, updated_at)
+            SELECT id, CASE WHEN TRIM(COALESCE(email, '')) = '' THEN NULL ELSE LOWER(TRIM(email)) END, name, phone, avatar_url, city, clerk_id, firebase_uid, created_at, updated_at
+            FROM customers;
+          `);
+          await dbClient.execute(`DROP TABLE customers;`);
+          await dbClient.execute(`ALTER TABLE customers_migrated RENAME TO customers;`);
+        }
+      } catch {}
       try { await dbClient.execute(`CREATE INDEX IF NOT EXISTS idx_customers_email ON customers(email);`); } catch {}
       try { await dbClient.execute(`CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);`); } catch {}
       try { await dbClient.execute(`CREATE INDEX IF NOT EXISTS idx_bookings_customer_email ON bookings(customer_email);`); } catch {}

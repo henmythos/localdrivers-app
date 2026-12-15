@@ -65,7 +65,7 @@ export const AdminCustomersPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl sm:text-3xl font-black text-slate-900">Customer Records</h1>
-          <p className="text-xs text-slate-500 mt-1">Platform customer profiles, Google auth records & booking metrics</p>
+          <p className="text-xs text-slate-500 mt-1">Platform customer profiles, verified Mobile OTP records & booking metrics</p>
         </div>
 
         <button
@@ -118,7 +118,7 @@ export const AdminCustomersPage: React.FC = () => {
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search by customer name, Google email, phone number, or city..."
+          placeholder="Search by customer name, phone number, email, or city..."
           className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-2xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-500"
         />
       </div>
@@ -130,7 +130,7 @@ export const AdminCustomersPage: React.FC = () => {
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
               <tr>
                 <th className="p-4">Customer</th>
-                <th className="p-4">Google Account / Email</th>
+                <th className="p-4">Email (Optional)</th>
                 <th className="p-4">Phone Number</th>
                 <th className="p-4">City</th>
                 <th className="p-4 text-center">Total Trips</th>
@@ -172,7 +172,7 @@ export const AdminCustomersPage: React.FC = () => {
                           <span className="truncate max-w-[200px]">{c.email}</span>
                         </span>
                       ) : (
-                        <span className="text-slate-400 italic">Not signed up yet</span>
+                        <span className="text-slate-400 italic">Phone OTP Account</span>
                       )}
                     </td>
                     <td className="p-4 font-mono font-bold text-slate-700">

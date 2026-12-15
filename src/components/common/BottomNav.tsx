@@ -3,14 +3,14 @@ import { NavLink, useLocation, useNavigate, Link } from 'react-router-dom';
 import { Home, Calendar, Search, User, CheckSquare, X, Car, Shield, Phone, HelpCircle, ChevronRight, Receipt, LogIn } from 'lucide-react';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useAuth } from '../../context/AuthContext';
-import { GoogleAuthButton } from './GoogleAuthButton';
+import { authService } from '../../services/auth';
 
 export const BottomNav: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const path = location.pathname;
   const { user, isSignedIn, signOut } = useAuth();
-  const isFirebaseAdmin = user?.email?.toLowerCase() === 'localdrivers.in@gmail.com';
+  const isFirebaseAdmin = authService.getAuthState().isAdminAuthenticated;
 
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   useBodyScrollLock(accountSheetOpen, () => setAccountSheetOpen(false));
@@ -214,7 +214,7 @@ export const BottomNav: React.FC = () => {
                     {user?.fullName || user?.firstName || savedName || 'Localdrivers User'}
                   </h3>
                   <span className="text-xs text-slate-500 font-medium truncate block">
-                    {user?.primaryEmailAddress?.emailAddress || savedPhone || 'Hyderabad Rider'}
+                    {user?.phoneNumber || (user?.phoneDigits10 ? `+91 ${user.phoneDigits10}` : null) || savedPhone || 'Hyderabad Rider'}
                   </span>
                 </div>
               </div>
@@ -243,18 +243,19 @@ export const BottomNav: React.FC = () => {
             {/* If Signed Out: Quick Google Sign-In Card */}
             {!isSignedIn && (
               <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/80 space-y-2">
-                <p className="text-xs font-bold text-slate-900">Sign in with Google for Lifetime Records</p>
-                <p className="text-[11px] text-slate-500">Access your ride receipts, saved driver contact phone, and past trips.</p>
-                <GoogleAuthButton
-                  label="Sign In with Google"
-                  redirectUrl="/customer/profile"
-                  mode="auto"
-                  onSuccess={() => {
+                <p className="text-xs font-bold text-slate-900">Sign in with Mobile OTP for Lifetime Records</p>
+                <p className="text-[11px] text-slate-500">Access your ride receipts, verified mobile profile, and past trips.</p>
+                <button
+                  type="button"
+                  onClick={() => {
                     setAccountSheetOpen(false);
-                    navigate('/customer/profile');
+                    navigate('/customer/login');
                   }}
                   className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                />
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  Verify Mobile Number (OTP)
+                </button>
               </div>
             )}
 

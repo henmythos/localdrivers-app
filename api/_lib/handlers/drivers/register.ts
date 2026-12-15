@@ -1,6 +1,6 @@
 import { initDb } from '../../db.js';
 import { uploadFileBuffer, parseDataUrl } from '../../storage.js';
-import { hashPassword, cleanEnvValue, verifyFirebaseIdToken } from '../../auth.js';
+import { hashPassword, verifyFirebasePhoneToken, extractBearerOrBodyToken } from '../../auth.js';
 
 function generateDriverCode(): string {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -55,19 +55,21 @@ export default async function handler(req: any, res: any) {
       photo = '',
     } = body;
 
-    // 0. Firebase / Google Token Verification (authoritative email identity)
-    let verifiedGoogleEmail = '';
-    const authToken = body.firebaseToken || body.idToken || body.clerkToken || clerkToken;
-    if (authToken && typeof authToken === 'string') {
-      const verified = await verifyFirebaseIdToken(authToken);
-      if (!verified) {
+    // 0. Firebase Mobile OTP Token Verification (authoritative mobile number; never trust client phone)
+    let verifiedPhone10 = '';
+    let verifiedFirebaseUid = '';
+    const authToken = extractBearerOrBodyToken(req, body);
+    if (authToken) {
+      const phoneCheck = await verifyFirebasePhoneToken(req, body);
+      if (!phoneCheck.ok) {
         return res.status(401).json({
           success: false,
-          error: 'Invalid or expired Google session token. Please sign in with Google again.',
+          error: phoneCheck.error,
           requestId: reqId,
         });
       }
-      verifiedGoogleEmail = verified.email;
+      verifiedPhone10 = phoneCheck.identity.phoneDigits10;
+      verifiedFirebaseUid = phoneCheck.identity.uid;
     }
 
     // 1. Validation
@@ -79,7 +81,16 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    const cleanPhoneDigits = (phone || '').toString().replace(/\D/g, '');
+    const submittedDigits = (phone || '').toString().replace(/\D/g, '').slice(-10);
+    if (verifiedPhone10 && submittedDigits && submittedDigits !== verifiedPhone10) {
+      return res.status(403).json({
+        success: false,
+        error: 'Submitted mobile number does not match your verified OTP mobile number.',
+        requestId: reqId,
+      });
+    }
+
+    const cleanPhoneDigits = verifiedPhone10 || (phone || '').toString().replace(/\D/g, '');
     if (!cleanPhoneDigits || cleanPhoneDigits.length < 10) {
       return res.status(400).json({
         success: false,
@@ -90,16 +101,16 @@ export default async function handler(req: any, res: any) {
 
     const standardPhone = cleanPhoneDigits.length === 10
       ? `+91 ${cleanPhoneDigits.slice(0, 5)} ${cleanPhoneDigits.slice(5)}`
-      : `+${cleanPhoneDigits}`;
+      : (cleanPhoneDigits.length > 10 ? `+91 ${cleanPhoneDigits.slice(-10, -5)} ${cleanPhoneDigits.slice(-5)}` : `+${cleanPhoneDigits}`);
 
-    const resolvedEmail = verifiedGoogleEmail || (email ? String(email).trim().toLowerCase() : '') || `${cleanPhoneDigits}@localdrivers.in`;
+    const resolvedEmail = email ? String(email).trim().toLowerCase() : '';
 
     const maskedPhone = `******${cleanPhoneDigits.slice(-4)}`;
     console.log(`[API Register ${reqId}] Processing application for: ${name.trim().slice(0, 15)} (Phone: ${maskedPhone})`);
 
-    // 2. Check for existing driver with same phone number or verified Google email
+    // 2. Check for existing driver with same normalized mobile number (or email if explicitly supplied)
     const last10 = cleanPhoneDigits.slice(-10);
-    const hasRealEmail = resolvedEmail && !resolvedEmail.endsWith('@localdrivers.in');
+    const hasRealEmail = Boolean(resolvedEmail && resolvedEmail.includes('@') && !resolvedEmail.endsWith('@localdrivers.in'));
     const existingCheck = hasRealEmail
       ? await db.execute({
           sql: `SELECT id, driver_code, status, name FROM drivers WHERE 
@@ -124,7 +135,7 @@ export default async function handler(req: any, res: any) {
       if (existing.status === 'Approved') {
         return res.status(409).json({
           success: false,
-          error: `An active account for ${existing.name} with this Google account or mobile number already exists and is Approved. Please proceed to Driver Login.`,
+          error: `An active account for ${existing.name} with this mobile number already exists and is Approved. Please proceed to Driver Login.`,
           requestId: reqId,
         });
       }
@@ -223,6 +234,7 @@ export default async function handler(req: any, res: any) {
           outstation_notice_days = ?,
           city = ?,
           description = ?,
+          firebase_uid = COALESCE(NULLIF(?, ''), firebase_uid),
           updated_at = CURRENT_TIMESTAMP
         WHERE id = ?;`,
         args: [
@@ -241,6 +253,7 @@ export default async function handler(req: any, res: any) {
           outstationNoticeDays,
           city.trim(),
           description.trim(),
+          verifiedFirebaseUid,
           driverId
         ]
       });
@@ -260,14 +273,14 @@ export default async function handler(req: any, res: any) {
           vehicle_categories, status, is_online, is_hold, pending_commission_fee,
           starting_price, distance_km, latitude, longitude, area, living_area,
           outstation_notice_days, city,
-          verification_badge, description, joined_date, created_at, updated_at
+          verification_badge, description, firebase_uid, joined_date, created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?, ?,
           5.0, 0, ?, ?, ?,
           ?, 'Pending', 0, 0, 0,
           299, 2.5, 17.4126, 78.4071, ?, ?,
           ?, ?,
-          0, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+          0, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
         );`,
         args: [
           driverId,
@@ -287,6 +300,7 @@ export default async function handler(req: any, res: any) {
           outstationNoticeDays,
           city.trim(),
           description.trim(),
+          verifiedFirebaseUid,
           today
         ]
       });

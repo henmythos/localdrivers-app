@@ -17,7 +17,7 @@ import { locationService, buildGoogleMapsLocationUrl } from '../../services/loca
 import { LocationSearchInput } from './LocationSearchInput';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { useAuth } from '../../context/AuthContext';
-import { GoogleAuthButton } from '../common/GoogleAuthButton';
+import { PhoneOtpAuthBox } from '../common/PhoneOtpAuthBox';
 import { faresService } from '../../services/fares';
 import { resolveDriverPhoto, handleDriverPhotoError } from '../../utils/avatar';
 
@@ -83,16 +83,16 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     localStorage.getItem('localdrivers_verified_customer_phone') || ''
   );
 
-  // Pre-fill customer details from Google account when available
+  // Pre-fill customer details from OTP-verified mobile account when available
   useEffect(() => {
     if (isSignedIn && user) {
       if (!customerName) {
         const fullName = user.fullName || user.firstName || '';
         if (fullName) setCustomerName(fullName);
       }
-      if (!customerPhone && user.primaryPhoneNumber?.phoneNumber) {
-        const clean = user.primaryPhoneNumber.phoneNumber.replace(/\D/g, '').slice(-10);
-        if (clean) setCustomerPhone(clean);
+      const verifiedPhone = user.phoneDigits10 || (user.phoneNumber ? user.phoneNumber.replace(/\D/g, '').slice(-10) : '');
+      if (!customerPhone && verifiedPhone) {
+        setCustomerPhone(verifiedPhone);
       }
     }
   }, [isSignedIn, user]);
@@ -340,7 +340,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       serviceTitle: selectedService,
       customerName: customerName.trim() || 'Customer',
       customerPhone: customerPhone.replace(/\D/g, '').slice(-10),
-      customerEmail: user?.primaryEmailAddress?.emailAddress || undefined,
+      customerEmail: user?.email || undefined,
       customerId: user?.id || undefined,
       pickupLocation,
       destinationLocation,
@@ -851,37 +851,41 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 </p>
               </div>
 
-              {/* Google Account Association */}
+              {/* Verified Mobile Association */}
               <div>
                 {isSignedIn && user ? (
-                  <div className="p-3 bg-sky-50 border border-sky-200 rounded-2xl flex items-center justify-between gap-3">
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-8 h-8 rounded-full bg-sky-100 border border-sky-300 flex items-center justify-center shrink-0">
-                        <ShieldCheck className="w-4 h-4 text-sky-700" />
+                      <div className="w-8 h-8 rounded-full bg-emerald-100 border border-emerald-300 flex items-center justify-center shrink-0">
+                        <ShieldCheck className="w-4 h-4 text-emerald-700" />
                       </div>
                       <div className="min-w-0">
-                        <span className="text-[10px] font-bold text-sky-800 uppercase block">Google Linked Rider</span>
-                        <span className="text-xs font-bold text-slate-900 truncate block">{user.primaryEmailAddress?.emailAddress}</span>
+                        <span className="text-[10px] font-bold text-emerald-800 uppercase block">OTP Verified Rider</span>
+                        <span className="text-xs font-bold font-mono text-slate-900 truncate block">
+                          {user.phoneNumber || (user.phoneDigits10 ? `+91 ${user.phoneDigits10}` : 'Verified Account')}
+                        </span>
                       </div>
                     </div>
                     <span className="text-[10px] font-extrabold text-emerald-700 bg-white px-2 py-0.5 rounded-full border border-emerald-200 shrink-0">
-                      Active
+                      Verified
                     </span>
                   </div>
                 ) : (
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-amber-900">Sign in with Google (Fast & Verified)</p>
-                      <p className="text-[10px] text-amber-700">Link your ride for trip receipts and seamless driver assignment.</p>
+                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">Verify Mobile Number with OTP (Recommended)</p>
+                      <p className="text-[10px] text-slate-500">Sign in once with SMS OTP to link your rides, live tracking, and digital receipts.</p>
                     </div>
-                    <div className="shrink-0">
-                      <GoogleAuthButton
-                        label="Google Sign In"
-                        redirectUrl={window.location.pathname}
-                        mode="auto"
-                        className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shrink-0 flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-                      />
-                    </div>
+                    <PhoneOtpAuthBox
+                      label="Send OTP to Mobile"
+                      verifyLabel="Verify & Link Rider"
+                      defaultPhone={customerPhone}
+                      onSuccess={(verifiedUser) => {
+                        if (verifiedUser.phoneDigits10) {
+                          setCustomerPhone(verifiedUser.phoneDigits10);
+                        }
+                      }}
+                    />
                   </div>
                 )}
               </div>

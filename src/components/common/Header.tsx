@@ -33,19 +33,20 @@ export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation 
   const isDriver = path.startsWith('/driver');
   const isAdmin = path.startsWith('/admin');
   const { user, isSignedIn } = useAuth();
-  const isFirebaseAdmin = user?.email?.toLowerCase() === 'localdrivers.in@gmail.com';
+  const isFirebaseAdmin = authService.getAuthState().isAdminAuthenticated;
 
   const getNotificationIdentity = () => {
     const authState = authService.getAuthState();
     const email = user?.email?.toLowerCase() || '';
+    const verifiedPhone = user?.phoneDigits10 || '';
     const storedPhone = localStorage.getItem('localdrivers_verified_customer_phone') || '';
     const driverPhone = authState.driver?.phone || localStorage.getItem('localdrivers_driver_phone') || '';
     const driverId = authState.driver?.id || localStorage.getItem('localdrivers_driver_id') || '';
     return {
-      role: (isFirebaseAdmin || authState.isAdminAuthenticated ? 'admin' : driverId ? 'driver' : 'customer') as 'customer' | 'driver' | 'admin',
+      role: (authState.isAdminAuthenticated ? 'admin' : driverId ? 'driver' : 'customer') as 'customer' | 'driver' | 'admin',
       userId: driverId || user?.uid || '',
       email,
-      phone: isDriver ? driverPhone : (storedPhone || driverPhone),
+      phone: isDriver ? driverPhone : (verifiedPhone || storedPhone || driverPhone),
     };
   };
 
@@ -471,7 +472,7 @@ export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation 
                     <div className="text-left">
                       <span className="text-[10px] text-slate-400 block font-bold">SIGNED IN AS</span>
                       <span className="text-xs font-bold text-slate-800 truncate block max-w-[190px]">
-                        {user.email}
+                        {user.phoneNumber || (user.phoneDigits10 ? `+91 ${user.phoneDigits10}` : user.fullName || 'Verified User')}
                       </span>
                     </div>
                   </div>

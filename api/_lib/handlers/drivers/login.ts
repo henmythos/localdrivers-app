@@ -1,5 +1,5 @@
 import { initDb } from '../../db.js';
-import { verifyPassword, hashPassword, generateToken, cleanEnvValue, verifyFirebaseIdToken } from '../../auth.js';
+import { verifyPassword, hashPassword, generateToken, verifyFirebasePhoneToken, extractBearerOrBodyToken } from '../../auth.js';
 
 export default async function handler(req: any, res: any) {
   const reqId = `lgn-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -24,50 +24,52 @@ export default async function handler(req: any, res: any) {
   try {
     const db = await initDb();
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
-    const { identifier = '', phone = '', email = '', username = '', password = '', clerkToken = '' } = body;
+    const { identifier = '', phone = '', email = '', username = '', password = '' } = body;
 
     let row: any = null;
-    let isClerkVerified = false;
+    let isPhoneOtpVerified = false;
 
-    const authToken = body.firebaseToken || body.idToken || body.clerkToken || clerkToken;
-    if (authToken && typeof authToken === 'string') {
-      // Firebase / Google Sign-In flow for Driver Partners (server-verified ID token)
-      try {
-        const verified = await verifyFirebaseIdToken(authToken);
-        if (!verified) {
-          return res.status(401).json({
-            success: false,
-            error: 'Google authentication failed: Invalid or expired session token. Please sign in again.',
-            requestId: reqId,
-          });
-        }
-
-        const userEmail = verified.email;
-
-        const driverRes = await db.execute({
-          sql: `SELECT * FROM drivers WHERE LOWER(email) = ? ORDER BY updated_at DESC LIMIT 1;`,
-          args: [userEmail],
-        });
-
-        if (driverRes.rows.length === 0) {
-          return res.status(404).json({
-            success: false,
-            status: 'NotRegistered',
-            email: userEmail,
-            error: 'No driver onboarding application found for this Google account. Please complete Driver Onboarding first.',
-            requestId: reqId,
-          });
-        }
-
-        row = driverRes.rows[0];
-        isClerkVerified = true;
-      } catch (authErr: any) {
-        console.error(`[Driver Auth Error ${reqId}]:`, authErr.message || authErr);
+    const authToken = extractBearerOrBodyToken(req, body);
+    if (authToken) {
+      // Firebase Mobile OTP authentication for Driver Partners (never trust client-supplied phone)
+      const phoneCheck = await verifyFirebasePhoneToken(req, body);
+      if (!phoneCheck.ok) {
         return res.status(401).json({
           success: false,
-          error: `Google authentication failed: ${authErr.message || 'Invalid session token'}`,
+          error: phoneCheck.error,
           requestId: reqId,
         });
+      }
+
+      const verifiedPhone10 = phoneCheck.identity.phoneDigits10;
+      const driverRes = await db.execute({
+        sql: `SELECT * FROM drivers WHERE 
+          phone = ? OR 
+          phone LIKE ? OR 
+          replace(replace(replace(phone, ' ', ''), '+', ''), '-', '') LIKE ?
+          ORDER BY updated_at DESC LIMIT 1;`,
+        args: [verifiedPhone10, `%${verifiedPhone10}%`, `%${verifiedPhone10}`],
+      });
+
+      if (driverRes.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          status: 'NotRegistered',
+          phone: phoneCheck.identity.phoneNumber,
+          error: 'No driver onboarding application found for this mobile number. Please complete Driver Onboarding first.',
+          requestId: reqId,
+        });
+      }
+
+      row = driverRes.rows[0];
+      isPhoneOtpVerified = true;
+      if (phoneCheck.identity.uid) {
+        try {
+          await db.execute({
+            sql: `UPDATE drivers SET firebase_uid = COALESCE(firebase_uid, ?) WHERE id = ?;`,
+            args: [phoneCheck.identity.uid, row.id],
+          });
+        } catch {}
       }
     } else {
       const cleanInput = (identifier || phone || email || username || '').toString().trim();
@@ -144,8 +146,8 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    // For Approved drivers, verify password (unless already verified via Clerk Google Sign-In)
-    if (row.status === 'Approved' && !isClerkVerified) {
+    // For Approved drivers, verify password (unless already verified via Firebase Mobile OTP)
+    if (row.status === 'Approved' && !isPhoneOtpVerified) {
       if (!password || !password.toString().trim()) {
         return res.status(401).json({
           success: false,
