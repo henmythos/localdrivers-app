@@ -121,11 +121,16 @@ export function mapPhoneAuthError(err: any): string {
   if (code === 'auth/invalid-verification-code' || code === 'INVALID_OTP') {
     return 'Incorrect OTP code. Please check the 6-digit SMS code and try again.';
   }
+  if (code === 'MISSING_VERIFICATION_ID') {
+    return rawMsg || 'OTP verification session was not found on device. Tap "Resend OTP" to request a fresh code. [MISSING_VERIFICATION_ID]';
+  }
   if (code === 'auth/code-expired' || code === 'auth/session-expired' || code === 'EXPIRED_OTP') {
-    return 'This OTP has expired. Tap "Resend OTP" to receive a new code.';
+    return rawMsg && rawMsg !== 'This OTP has expired. Please request a fresh OTP.'
+      ? `This OTP session expired (${rawMsg}). Tap "Resend OTP" to receive a new code.`
+      : `This OTP has expired (${code}). Tap "Resend OTP" to receive a new code.`;
   }
   if (code === 'auth/captcha-check-failed' || code === 'auth/missing-app-credential' || code === 'APP_VERIFICATION_FAILED') {
-    return 'App verification / reCAPTCHA check could not complete. Please refresh and try again.';
+    return rawMsg || 'App verification / reCAPTCHA check could not complete. Please refresh and try again.';
   }
   if (code === 'auth/network-request-failed' || code === 'NETWORK_ERROR') {
     return 'Network error while communicating with Firebase Auth. Check your internet connection.';
@@ -133,7 +138,10 @@ export function mapPhoneAuthError(err: any): string {
   if (code === 'auth/operation-not-allowed') {
     return 'Phone Authentication is not enabled in Firebase Console (Authentication → Sign-in method → Phone).';
   }
-  return rawMsg || 'Mobile OTP verification failed. Please try again.';
+  if (code && rawMsg && !rawMsg.includes(code)) {
+    return `${rawMsg} [${code}]`;
+  }
+  return rawMsg || (code ? `Mobile OTP verification failed [${code}].` : 'Mobile OTP verification failed. Please try again.');
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -193,8 +201,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         });
 
+      const removeAutoVerifyListener = nativeAuth.addAutoVerifiedListener((res) => {
+        if (cancelled || !res?.uid || !res?.idToken) return;
+        nativeTokenRef.current = res.idToken;
+        const authUser = buildPhoneAuthUser({
+          uid: res.uid,
+          phoneNumber: res.phoneNumber || lastPhoneE164Ref.current,
+        });
+        setUser(authUser);
+        setIsLoaded(true);
+        syncVerifiedCustomer(authUser, res.idToken).catch(() => {});
+      });
+
       return () => {
         cancelled = true;
+        removeAutoVerifyListener();
       };
     }
 

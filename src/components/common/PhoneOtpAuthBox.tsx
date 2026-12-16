@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Phone, Lock, ArrowRight, RotateCcw, CheckCircle2, Edit2 } from 'lucide-react';
 import { useAuth, AuthUser } from '../../context/AuthContext';
@@ -30,8 +30,10 @@ export const PhoneOtpAuthBox: React.FC<PhoneOtpAuthBoxProps> = ({
   className = '',
   onSuccess,
 }) => {
-  const { sendPhoneOtp, verifyPhoneOtp, getToken } = useAuth();
+  const { user, isSignedIn, sendPhoneOtp, verifyPhoneOtp, getToken } = useAuth();
   const navigate = useNavigate();
+  const awaitingAutoCompleteRef = useRef(false);
+  const completedRef = useRef(false);
   const reactId = useId().replace(/:/g, '');
   const recaptchaContainerId = `recaptcha-phone-${reactId}`;
 
@@ -55,11 +57,23 @@ export const PhoneOtpAuthBox: React.FC<PhoneOtpAuthBoxProps> = ({
     return () => clearTimeout(t);
   }, [resendSeconds]);
 
+  useEffect(() => {
+    if (step === 'otp' && awaitingAutoCompleteRef.current && isSignedIn && user && !completedRef.current) {
+      completedRef.current = true;
+      setInfoMsg('Mobile number verified automatically!');
+      handleCompleteAuth(user).catch(() => {
+        completedRef.current = false;
+      });
+    }
+  }, [step, isSignedIn, user]);
+
   const activeCountry = COUNTRY_CODES.find((c) => c.code === countryCode) || COUNTRY_CODES[0];
   const cleanDigits = phoneInput.replace(/\D/g, '');
   const fullE164 = `${countryCode}${cleanDigits}`;
 
   const handleCompleteAuth = async (loggedUser: AuthUser, explicitToken?: string | null) => {
+    completedRef.current = true;
+    awaitingAutoCompleteRef.current = false;
     const token = explicitToken || (await getToken());
     if (onSuccess) {
       await onSuccess(loggedUser, token);
@@ -80,6 +94,8 @@ export const PhoneOtpAuthBox: React.FC<PhoneOtpAuthBoxProps> = ({
     }
 
     setIsSending(true);
+    completedRef.current = false;
+    awaitingAutoCompleteRef.current = true;
     try {
       const res = await sendPhoneOtp(fullE164, recaptchaContainerId, isResend);
       if (res.autoVerified && res.user) {
@@ -92,6 +108,7 @@ export const PhoneOtpAuthBox: React.FC<PhoneOtpAuthBoxProps> = ({
       setResendSeconds(30);
       setInfoMsg(`6-digit OTP sent via SMS to ${countryCode} ${cleanDigits}.`);
     } catch (err: any) {
+      awaitingAutoCompleteRef.current = false;
       setError(err?.message || 'Could not send OTP. Please check your mobile number and try again.');
     } finally {
       setIsSending(false);
@@ -197,8 +214,11 @@ export const PhoneOtpAuthBox: React.FC<PhoneOtpAuthBoxProps> = ({
             <button
               type="button"
               onClick={() => {
+                awaitingAutoCompleteRef.current = false;
+                completedRef.current = false;
                 setStep('phone');
                 setOtpInput('');
+                setVerificationId(undefined);
                 setError(null);
                 setInfoMsg(null);
               }}

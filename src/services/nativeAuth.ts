@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, PluginListenerHandle } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 
 export interface NativePhoneSendOtpResult {
@@ -28,6 +28,10 @@ interface NativePhoneAuthPluginInterface {
   verifyOtp(options: { verificationId?: string; code: string }): Promise<NativePhoneVerifyOtpResult>;
   getCurrentSession(options?: { forceRefresh?: boolean }): Promise<NativePhoneSessionResult>;
   signOut(): Promise<{ success: boolean }>;
+  addListener(
+    eventName: 'autoVerified',
+    listenerFunc: (data: NativePhoneVerifyOtpResult) => void
+  ): Promise<PluginListenerHandle>;
 }
 
 const NativePhoneAuth = registerPlugin<NativePhoneAuthPluginInterface>('NativePhoneAuth');
@@ -65,10 +69,20 @@ export const nativeAuth = {
     }
   },
 
+  addAutoVerifiedListener(onAutoVerified: (data: NativePhoneVerifyOtpResult) => void): () => void {
+    if (!Capacitor.isNativePlatform()) {
+      return () => {};
+    }
+    const sub = NativePhoneAuth.addListener('autoVerified', onAutoVerified);
+    return () => {
+      sub.then((handle) => handle.remove()).catch(() => {});
+    };
+  },
+
   // Setup app URL listener for deep-link notifications / Android App Links
   initDeepLinkListener(onRedirect?: (url: string) => void): () => void {
     if (!Capacitor.isNativePlatform()) {
-      return () => {};
+      return () => { };
     }
 
     const sub = CapApp.addListener('appUrlOpen', async (data) => {
@@ -78,7 +92,7 @@ export const nativeAuth = {
     });
 
     return () => {
-      sub.then((handle) => handle.remove()).catch(() => {});
+      sub.then((handle) => handle.remove()).catch(() => { });
     };
   },
 };

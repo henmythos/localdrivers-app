@@ -1,6 +1,8 @@
 package in.localdrivers.app;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Logger;
@@ -30,8 +32,74 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class NativePhoneAuthPlugin extends Plugin {
 
     private static final String TAG = "NativePhoneAuth";
+    private static final String PREFS_NAME = "localdrivers_native_phone_auth";
+    private static final String PREF_VERIFICATION_ID = "last_verification_id";
+    private static final String PREF_PHONE_NUMBER = "last_phone_number";
+
     private String lastVerificationId = null;
+    private String lastPhoneNumber = null;
+    private volatile boolean autoVerifiedInCurrentAttempt = false;
     private PhoneAuthProvider.ForceResendingToken lastResendToken = null;
+
+    private SharedPreferences getAuthPrefs() {
+        return getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private void saveVerificationSession(String verificationId, String phoneNumber) {
+        this.lastVerificationId = verificationId;
+        if (phoneNumber != null) {
+            this.lastPhoneNumber = phoneNumber;
+        }
+        try {
+            SharedPreferences.Editor ed = getAuthPrefs().edit();
+            if (verificationId != null && !verificationId.isEmpty()) {
+                ed.putString(PREF_VERIFICATION_ID, verificationId);
+            } else {
+                ed.remove(PREF_VERIFICATION_ID);
+            }
+            if (phoneNumber != null && !phoneNumber.isEmpty()) {
+                ed.putString(PREF_PHONE_NUMBER, phoneNumber);
+            }
+            ed.apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void clearSavedVerificationSession() {
+        this.lastVerificationId = null;
+        try {
+            getAuthPrefs().edit().remove(PREF_VERIFICATION_ID).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private String getPersistedVerificationId() {
+        if (lastVerificationId != null && !lastVerificationId.trim().isEmpty()) {
+            return lastVerificationId.trim();
+        }
+        try {
+            String saved = getAuthPrefs().getString(PREF_VERIFICATION_ID, "");
+            return saved != null ? saved.trim() : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private String getPersistedPhoneNumber() {
+        if (lastPhoneNumber != null && !lastPhoneNumber.trim().isEmpty()) {
+            return lastPhoneNumber.trim();
+        }
+        try {
+            String saved = getAuthPrefs().getString(PREF_PHONE_NUMBER, "");
+            return saved != null ? saved.trim() : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static String last10Digits(String rawPhone) {
+        if (rawPhone == null) return "";
+        String digits = rawPhone.replaceAll("\\D", "");
+        return digits.length() >= 10 ? digits.substring(digits.length() - 10) : digits;
+    }
 
     @PluginMethod
     public void sendOtp(PluginCall call) {
@@ -49,13 +117,22 @@ public class NativePhoneAuthPlugin extends Plugin {
             return;
         }
 
+        boolean samePhoneAsPrevious = phoneNumber.equals(getPersistedPhoneNumber());
+        if (!isResend || !samePhoneAsPrevious) {
+            lastResendToken = null;
+            clearSavedVerificationSession();
+        }
+        lastPhoneNumber = phoneNumber;
+        autoVerifiedInCurrentAttempt = false;
+        saveVerificationSession(null, phoneNumber);
+
         final AtomicBoolean settled = new AtomicBoolean(false);
         activity.runOnUiThread(() -> {
             try {
                 FirebaseAuth mAuth = FirebaseAuth.getInstance();
                 PhoneAuthOptions.Builder builder = PhoneAuthOptions.newBuilder(mAuth)
                     .setPhoneNumber(phoneNumber)
-                    .setTimeout(60L, TimeUnit.SECONDS)
+                    .setTimeout(120L, TimeUnit.SECONDS)
                     .setActivity(activity)
                     .setCallbacks(new PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
                         @Override
@@ -63,22 +140,57 @@ public class NativePhoneAuthPlugin extends Plugin {
                             // Instant verification or automatic SMS retrieval succeeded
                             mAuth.signInWithCredential(credential)
                                 .addOnCompleteListener(activity, authTask -> {
-                                    if (!settled.compareAndSet(false, true)) {
-                                        return;
-                                    }
                                     if (!authTask.isSuccessful() || mAuth.getCurrentUser() == null) {
                                         Exception ex = authTask.getException();
-                                        String msg = ex != null ? ex.getMessage() : "Automatic OTP sign-in failed.";
-                                        call.reject(msg, "AUTH_FAILED", ex);
+                                        String fbCode = ex instanceof FirebaseAuthException
+                                            ? ((FirebaseAuthException) ex).getErrorCode()
+                                            : "AUTH_FAILED";
+                                        String msg = ex != null && ex.getMessage() != null
+                                            ? ex.getMessage()
+                                            : "Automatic OTP sign-in failed.";
+                                        Logger.warn(TAG, "onVerificationCompleted sign-in failed [" + fbCode + "]: " + msg);
+                                        if (settled.compareAndSet(false, true)) {
+                                            call.reject(msg + " [" + fbCode + "]", fbCode, ex);
+                                        }
                                         return;
                                     }
-                                    resolveSignedInUser(mAuth.getCurrentUser(), true, call);
+
+                                    // Clear consumed verificationId and either resolve sendOtp OR notify React via event
+                                    autoVerifiedInCurrentAttempt = true;
+                                    clearSavedVerificationSession();
+                                    FirebaseUser signedInUser = mAuth.getCurrentUser();
+                                    signedInUser.getIdToken(true).addOnCompleteListener(tokenTask -> {
+                                        if (!tokenTask.isSuccessful() || tokenTask.getResult() == null || tokenTask.getResult().getToken() == null) {
+                                            Exception ex = tokenTask.getException();
+                                            String msg = "Phone verified, but failed getting Firebase session token: " +
+                                                (ex != null ? ex.getMessage() : "Unknown error");
+                                            if (settled.compareAndSet(false, true)) {
+                                                call.reject(msg, "TOKEN_ERROR", ex);
+                                            }
+                                            return;
+                                        }
+                                        JSObject ret = new JSObject();
+                                        ret.put("status", "auto_verified");
+                                        ret.put("uid", signedInUser.getUid());
+                                        ret.put("phoneNumber", signedInUser.getPhoneNumber());
+                                        ret.put("idToken", tokenTask.getResult().getToken());
+
+                                        if (settled.compareAndSet(false, true)) {
+                                            call.resolve(ret);
+                                        } else {
+                                            // onCodeSent already resolved sendOtp -> push event so JS does not ask user to re-submit consumed verificationId
+                                            notifyListeners("autoVerified", ret, true);
+                                        }
+                                    });
                                 });
                         }
 
                         @Override
                         public void onVerificationFailed(@NonNull FirebaseException e) {
-                            Logger.warn(TAG, "Phone verification failed: " + e.getMessage());
+                            String fbCode = e instanceof FirebaseAuthException
+                                ? ((FirebaseAuthException) e).getErrorCode()
+                                : e.getClass().getSimpleName();
+                            Logger.warn(TAG, "Phone verification failed [" + fbCode + "]: " + e.getMessage());
                             if (!settled.compareAndSet(false, true)) {
                                 return;
                             }
@@ -87,12 +199,12 @@ public class NativePhoneAuthPlugin extends Plugin {
                                 String lower = msg.toLowerCase();
                                 if (lower.contains("app") || lower.contains("integrity") || lower.contains("sha") || lower.contains("authorized")) {
                                     call.reject(
-                                        "Firebase Android app verification failed. Ensure SHA-1/SHA-256 certificates and Play Integrity API are configured in Firebase Console.",
+                                        "Firebase Android app verification failed (" + fbCode + "). Ensure SHA-1/SHA-256 certificates and Play Integrity API are configured in Firebase Console.",
                                         "APP_VERIFICATION_FAILED",
                                         e
                                     );
                                 } else {
-                                    call.reject("Invalid phone number format. Please check the number and country code.", "INVALID_PHONE", e);
+                                    call.reject("Invalid phone number format (" + fbCode + "): " + msg, "INVALID_PHONE", e);
                                 }
                                 return;
                             }
@@ -104,13 +216,17 @@ public class NativePhoneAuthPlugin extends Plugin {
                                 call.reject("Network error while requesting OTP. Check your internet connection.", "NETWORK_ERROR", e);
                                 return;
                             }
-                            call.reject(e.getMessage() != null ? e.getMessage() : "Could not send OTP right now.", "SEND_OTP_FAILED", e);
+                            call.reject(
+                                (e.getMessage() != null ? e.getMessage() : "Could not send OTP right now.") + " [" + fbCode + "]",
+                                fbCode,
+                                e
+                            );
                         }
 
                         @Override
                         public void onCodeSent(@NonNull String verificationId, @NonNull PhoneAuthProvider.ForceResendingToken token) {
-                            lastVerificationId = verificationId;
                             lastResendToken = token;
+                            saveVerificationSession(verificationId, phoneNumber);
                             if (!settled.compareAndSet(false, true)) {
                                 return;
                             }
@@ -119,9 +235,17 @@ public class NativePhoneAuthPlugin extends Plugin {
                             ret.put("verificationId", verificationId);
                             call.resolve(ret);
                         }
+
+                        @Override
+                        public void onCodeAutoRetrievalTimeOut(@NonNull String verificationId) {
+                            if (verificationId != null && !verificationId.trim().isEmpty()) {
+                                saveVerificationSession(verificationId.trim(), phoneNumber);
+                            }
+                            Logger.info(TAG, "SMS auto-retrieval timeout reached for verificationId.");
+                        }
                     });
 
-                if (isResend && lastResendToken != null) {
+                if (isResend && samePhoneAsPrevious && lastResendToken != null) {
                     builder.setForceResendingToken(lastResendToken);
                 }
 
@@ -142,14 +266,23 @@ public class NativePhoneAuthPlugin extends Plugin {
             return;
         }
 
+        FirebaseAuth mAuth = FirebaseAuth.getInstance();
         String verificationId = call.getString("verificationId", "").trim();
-        if (verificationId.isEmpty() && lastVerificationId != null) {
-            verificationId = lastVerificationId;
+        if (verificationId.isEmpty()) {
+            verificationId = getPersistedVerificationId();
         }
         String code = call.getString("code", "").trim();
 
         if (verificationId.isEmpty()) {
-            call.reject("OTP session missing or expired. Please tap Resend OTP.", "EXPIRED_OTP");
+            FirebaseUser existingUser = autoVerifiedInCurrentAttempt ? checkAlreadySignedInForTargetPhone(mAuth) : null;
+            if (existingUser != null) {
+                resolveSignedInUser(existingUser, true, call);
+                return;
+            }
+            call.reject(
+                "Verification session ID is missing on device. Please tap Resend OTP.",
+                "MISSING_VERIFICATION_ID"
+            );
             return;
         }
         if (code.length() < 6) {
@@ -159,38 +292,67 @@ public class NativePhoneAuthPlugin extends Plugin {
 
         try {
             PhoneAuthCredential credential = PhoneAuthProvider.getCredential(verificationId, code);
-            FirebaseAuth mAuth = FirebaseAuth.getInstance();
             mAuth.signInWithCredential(credential)
                 .addOnCompleteListener(activity, task -> {
                     if (!task.isSuccessful() || mAuth.getCurrentUser() == null) {
                         Exception ex = task.getException();
+                        String fbCode = ex instanceof FirebaseAuthException
+                            ? ((FirebaseAuthException) ex).getErrorCode()
+                            : (ex != null ? ex.getClass().getSimpleName() : "UNKNOWN");
+                        String rawDetails = ex != null && ex.getMessage() != null ? ex.getMessage() : "";
+                        Logger.warn(TAG, "verifyOtp failed [" + fbCode + "]: " + rawDetails);
+
+                        // If background onVerificationCompleted already signed in this same phone and consumed the session,
+                        // return the live signed-in user instead of surfacing a false ERROR_SESSION_EXPIRED failure.
+                        if ("ERROR_SESSION_EXPIRED".equals(fbCode) && autoVerifiedInCurrentAttempt) {
+                            FirebaseUser alreadySignedIn = checkAlreadySignedInForTargetPhone(mAuth);
+                            if (alreadySignedIn != null) {
+                                clearSavedVerificationSession();
+                                resolveSignedInUser(alreadySignedIn, true, call);
+                                return;
+                            }
+                        }
+
                         String errCode = "VERIFY_OTP_FAILED";
-                        String errMsg = "OTP verification failed. Please check the code and try again.";
+                        String errMsg = "OTP verification failed [" + fbCode + "]" + (rawDetails.isEmpty() ? "." : ": " + rawDetails);
                         if (ex instanceof FirebaseAuthException) {
-                            String fbCode = ((FirebaseAuthException) ex).getErrorCode();
                             if ("ERROR_INVALID_VERIFICATION_CODE".equals(fbCode)) {
                                 errCode = "INVALID_OTP";
                                 errMsg = "Incorrect OTP entered. Please check the 6-digit code in your SMS.";
                             } else if ("ERROR_SESSION_EXPIRED".equals(fbCode)) {
                                 errCode = "EXPIRED_OTP";
-                                errMsg = "This OTP has expired. Please request a fresh OTP.";
-                            } else if (ex.getMessage() != null) {
-                                errMsg = ex.getMessage();
+                                errMsg = rawDetails.isEmpty()
+                                    ? "Firebase OTP session expired (ERROR_SESSION_EXPIRED). Please tap Resend OTP."
+                                    : rawDetails + " [" + fbCode + "]";
+                            } else {
+                                errCode = fbCode;
                             }
                         } else if (ex instanceof FirebaseNetworkException) {
                             errCode = "NETWORK_ERROR";
                             errMsg = "Network error while verifying OTP. Please check your connection.";
-                        } else if (ex != null && ex.getMessage() != null) {
-                            errMsg = ex.getMessage();
                         }
                         call.reject(errMsg, errCode, ex);
                         return;
                     }
+                    clearSavedVerificationSession();
                     resolveSignedInUser(mAuth.getCurrentUser(), false, call);
                 });
         } catch (Exception ex) {
             call.reject("OTP verification failed: " + ex.getMessage(), "VERIFY_OTP_FAILED", ex);
         }
+    }
+
+    private FirebaseUser checkAlreadySignedInForTargetPhone(FirebaseAuth mAuth) {
+        FirebaseUser current = mAuth.getCurrentUser();
+        if (current == null || current.getPhoneNumber() == null) {
+            return null;
+        }
+        String targetLast10 = last10Digits(getPersistedPhoneNumber());
+        String currentLast10 = last10Digits(current.getPhoneNumber());
+        if (!targetLast10.isEmpty() && targetLast10.equals(currentLast10)) {
+            return current;
+        }
+        return null;
     }
 
     private void resolveSignedInUser(@NonNull FirebaseUser user, boolean autoVerified, PluginCall call) {
@@ -245,7 +407,10 @@ public class NativePhoneAuthPlugin extends Plugin {
         try {
             FirebaseAuth.getInstance().signOut();
             lastVerificationId = null;
+            lastPhoneNumber = null;
+            autoVerifiedInCurrentAttempt = false;
             lastResendToken = null;
+            getAuthPrefs().edit().clear().apply();
         } catch (Exception ignored) {}
         call.resolve(new JSObject().put("success", true));
     }
