@@ -280,22 +280,22 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
 
         {/* CUSTOMER MOBILE OTP BANNER */}
         {isSignedIn && user ? (
-          <div className="bg-gradient-to-r from-sky-50 via-white to-blue-50 rounded-2xl p-3.5 border border-sky-200/80 shadow-xs flex items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl p-3.5 border border-brand-200 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
                 <ShieldCheck className="w-5 h-5 text-emerald-700" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-black text-slate-900 truncate">
-                    Welcome back, {user.firstName || user.fullName || 'Rider'}!
+                  <span className="text-xs font-bold text-slate-900 truncate">
+                    Welcome back, {user.firstName || user.fullName || 'Rider'}
                   </span>
-                  <span className="inline-block px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-emerald-100 text-emerald-800">
-                    OTP Verified
+                  <span className="inline-block px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    Verified
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 truncate">
-                  {user.phoneNumber || (user.phoneDigits10 ? `+91 ${user.phoneDigits10}` : 'Your ride receipts and trip history are active.')}
+                  {user.phoneNumber || (user.phoneDigits10 ? `+91 ${user.phoneDigits10}` : 'OTP session active')}
                 </p>
               </div>
             </div>
@@ -303,28 +303,28 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
               to="/customer/profile"
               className="shrink-0 px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1"
             >
-              <span>My Profile</span>
+              <span>Profile</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </Link>
           </div>
         ) : (
-          <div className="bg-gradient-to-r from-amber-50 via-white to-orange-50 rounded-2xl p-3.5 border border-amber-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl p-3.5 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
-                <Phone className="w-4 h-4 text-amber-700" />
+              <div className="w-9 h-9 rounded-full bg-brand-50 border border-brand-100 flex items-center justify-center shrink-0">
+                <Phone className="w-4 h-4 text-brand-600" />
               </div>
               <div>
-                <p className="text-xs font-bold text-slate-900">Sign in with Mobile OTP for Lifetime Ride History</p>
-                <p className="text-[11px] text-slate-500">Verify your mobile number once to view trip receipts and book verified drivers faster.</p>
+                <p className="text-xs font-bold text-slate-900">Sign in with Mobile OTP</p>
+                <p className="text-[11px] text-slate-500">Verify once to book verified drivers and view trip receipts.</p>
               </div>
             </div>
-            <div className="shrink-0 max-w-xs w-full sm:w-auto">
+            <div className="shrink-0 w-full sm:w-auto">
               <Link
                 to="/customer/login"
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 shadow-xs transition-colors shrink-0 w-full"
+                className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors w-full"
               >
                 <Phone className="w-3.5 h-3.5" />
-                <span>Sign In with Mobile OTP</span>
+                <span>Sign In</span>
               </Link>
             </div>
           </div>
@@ -332,8 +332,8 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
 
         {/* BLUEPRINT CORE: TWO CHOICES ONLY (Now / In City vs For Later / OutStation) */}
         <div>
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-2">
-            Select Your Booking Flow
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-2">
+            Select Service Mode
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             
@@ -341,49 +341,48 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
             <button
               type="button"
               onClick={() => setTripType('city')}
-              className={`p-4 sm:p-5 rounded-3xl border-2 text-left transition-all relative overflow-hidden group cursor-pointer ${
+              className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer ${
                 tripType === 'city'
-                  ? 'border-brand-600 bg-gradient-to-br from-brand-600 to-sky-700 text-white shadow-lg ring-2 ring-brand-500/30'
-                  : 'border-slate-200 bg-white text-slate-900 hover:border-slate-300 shadow-xs'
+                  ? 'border-brand-600 bg-brand-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-900 hover:border-brand-300'
               }`}
             >
               <div className="flex items-start justify-between">
                 <div>
-                  <div className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider mb-1.5 ${
-                    tripType === 'city' ? 'bg-white/20 text-yellow-300' : 'bg-sky-100 text-sky-800'
+                  <span className={`text-[10px] font-bold uppercase tracking-wider block mb-1 ${
+                    tripType === 'city' ? 'text-brand-100' : 'text-brand-600'
                   }`}>
-                    <Clock className="w-3 h-3" />
-                    <span>Instant Match (10-15 Min)</span>
-                  </div>
-                  <h3 className="text-xl font-black leading-tight">
+                    Instant Match (10-15 Min)
+                  </span>
+                  <h3 className="text-lg font-extrabold leading-tight">
                     Now / In City
                   </h3>
-                  <p className={`text-xs mt-1 ${tripType === 'city' ? 'text-sky-100' : 'text-slate-500'}`}>
-                    Daily hourly bookings for shopping, hospital visits, office & dining in Hyderabad.
+                  <p className={`text-xs mt-1 ${tripType === 'city' ? 'text-brand-100' : 'text-slate-500'}`}>
+                    Hourly bookings for city errands, office, hospital &amp; family travel.
                   </p>
                 </div>
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
-                  tripType === 'city' ? 'bg-white/20 text-white' : 'bg-sky-50 text-brand-600'
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  tripType === 'city' ? 'bg-white/15 text-white' : 'bg-brand-50 text-brand-600'
                 }`}>
-                  <Car className="w-5 h-5" />
+                  <Car className="w-4 h-4" />
                 </div>
               </div>
 
-              <div className={`mt-4 pt-3 flex items-center justify-between border-t ${
+              <div className={`mt-3 pt-2.5 flex items-center justify-between border-t ${
                 tripType === 'city' ? 'border-white/20' : 'border-slate-100'
               }`}>
                 <div className="text-xs">
-                  <span className={`font-black text-sm ${tripType === 'city' ? 'text-amber-300' : 'text-brand-700'}`}>
+                  <span className={`font-bold text-sm ${tripType === 'city' ? 'text-white' : 'text-brand-600'}`}>
                     ₹{liveFares.hourlyRate}/hr
                   </span>
-                  <span className={`text-[10px] ml-1 ${tripType === 'city' ? 'text-sky-200' : 'text-slate-400'}`}>
+                  <span className={`text-[10px] ml-1 ${tripType === 'city' ? 'text-brand-100' : 'text-slate-400'}`}>
                     (Min {liveFares.minimumHours} hrs = ₹{liveFares.hourlyRate * liveFares.minimumHours})
                   </span>
                 </div>
-                <span className={`text-[11px] font-extrabold flex items-center gap-1 ${
+                <span className={`text-[11px] font-bold flex items-center gap-1 ${
                   tripType === 'city' ? 'text-white' : 'text-brand-600'
                 }`}>
-                  <span>Select</span>
+                  <span>{tripType === 'city' ? 'Selected' : 'Select'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </span>
               </div>
@@ -393,39 +392,38 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
             <button
               type="button"
               onClick={() => setTripType('outstation')}
-              className={`p-4 sm:p-5 rounded-3xl border-2 text-left transition-all relative overflow-hidden group cursor-pointer ${
+              className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer ${
                 tripType === 'outstation'
-                  ? 'border-indigo-600 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white shadow-lg ring-2 ring-indigo-500/30'
-                  : 'border-slate-200 bg-white text-slate-900 hover:border-slate-300 shadow-xs'
+                  ? 'border-brand-600 bg-brand-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-900 hover:border-brand-300'
               }`}
             >
               <div className="flex items-start justify-between">
                 <div>
-                  <div className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider mb-1.5 ${
-                    tripType === 'outstation' ? 'bg-white/20 text-amber-300' : 'bg-indigo-100 text-indigo-800'
+                  <span className={`text-[10px] font-bold uppercase tracking-wider block mb-1 ${
+                    tripType === 'outstation' ? 'text-brand-100' : 'text-brand-600'
                   }`}>
-                    <Calendar className="w-3 h-3" />
-                    <span>Advance Outstation</span>
-                  </div>
-                  <h3 className="text-xl font-black leading-tight">
+                    Advance Outstation
+                  </span>
+                  <h3 className="text-lg font-extrabold leading-tight">
                     For Later / OutStation
                   </h3>
-                  <p className={`text-xs mt-1 ${tripType === 'outstation' ? 'text-slate-300' : 'text-slate-500'}`}>
-                    Highway trips to Vijayawada, Srisailam, Warangal, Tirupati with experienced drivers.
+                  <p className={`text-xs mt-1 ${tripType === 'outstation' ? 'text-brand-100' : 'text-slate-500'}`}>
+                    Scheduled highway and multi-day trips with experienced outstation drivers.
                   </p>
                 </div>
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
-                  tripType === 'outstation' ? 'bg-white/20 text-amber-300' : 'bg-indigo-50 text-indigo-600'
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  tripType === 'outstation' ? 'bg-white/15 text-white' : 'bg-brand-50 text-brand-600'
                 }`}>
-                  <MapPin className="w-5 h-5" />
+                  <MapPin className="w-4 h-4" />
                 </div>
               </div>
 
-              <div className={`mt-4 pt-3 flex items-center justify-between border-t ${
+              <div className={`mt-3 pt-2.5 flex items-center justify-between border-t ${
                 tripType === 'outstation' ? 'border-white/20' : 'border-slate-100'
               }`}>
                 <div className="text-xs">
-                  <span className={`font-black text-sm ${tripType === 'outstation' ? 'text-amber-400' : 'text-indigo-700'}`}>
+                  <span className={`font-bold text-sm ${tripType === 'outstation' ? 'text-white' : 'text-brand-600'}`}>
                     ₹{liveFares.outstationRatePerDay.toLocaleString('en-IN')}/day
                   </span>
                   <span className={`text-[10px] ml-1 ${tripType === 'outstation' ? 'text-slate-400' : 'text-slate-400'}`}>
@@ -726,69 +724,22 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
           </div>
         </div>
 
-        {/* 5 TRUST & SAFETY BADGES */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-soft border border-slate-200/80">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
-            
-            <div className="flex flex-col items-center p-2 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mb-1 shadow-xs">
-                <ShieldCheck className="w-4 h-4 stroke-[2.2]" />
-              </div>
-              <span className="text-xs font-black text-slate-900 leading-tight">100% Verified</span>
-              <span className="text-[10px] text-slate-500 font-medium mt-0.5">Aadhaar & DL verified</span>
-            </div>
-
-            <div className="flex flex-col items-center p-2 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="w-9 h-9 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center mb-1 shadow-xs">
-                <Sparkles className="w-4 h-4 stroke-[2.2]" />
-              </div>
-              <span className="text-xs font-black text-slate-900 leading-tight">Transparent Pricing</span>
-              <span className="text-[10px] text-slate-500 font-medium mt-0.5">Zero surge charges</span>
-            </div>
-
-            <div className="flex flex-col items-center p-2 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mb-1 shadow-xs">
-                <span className="font-mono font-black text-xs">#OTP</span>
-              </div>
-              <span className="text-xs font-black text-slate-900 leading-tight">Virtual Pickup OTP</span>
-              <span className="text-[10px] text-slate-500 font-medium mt-0.5">6-Digit 1AB2C3 code</span>
-            </div>
-
-            <div className="flex flex-col items-center p-2 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="w-9 h-9 rounded-full bg-purple-100 text-purple-700 flex items-center justify-center mb-1 shadow-xs">
-                <Phone className="w-4 h-4 stroke-[2.2]" />
-              </div>
-              <span className="text-xs font-black text-slate-900 leading-tight">Direct Calling</span>
-              <span className="text-[10px] text-slate-500 font-medium mt-0.5">Direct driver phone</span>
-            </div>
-
-            <div className="col-span-2 sm:col-span-1 flex flex-col items-center p-2 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="w-9 h-9 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center mb-1 shadow-xs">
-                <Clock className="w-4 h-4 stroke-[2.2]" />
-              </div>
-              <span className="text-xs font-black text-slate-900 leading-tight">15-Min Arrival</span>
-              <span className="text-[10px] text-slate-500 font-medium mt-0.5">Across Hyderabad</span>
-            </div>
-
-          </div>
-        </div>
-
-        {/* RECOMMENDED DRIVERS SECTION (Blueprint: "Recommend Drivers Who are ready for Daily hourly bookings / outstation") */}
+        {/* RECOMMENDED DRIVERS SECTION */}
         <section ref={recommendedSectionRef} id="recommended-drivers" className="pt-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-lg sm:text-xl font-black text-navy-900">
+                <h2 className="text-lg sm:text-xl font-black text-slate-900">
                   {tripType === 'city'
-                    ? 'Recommended Drivers (Daily Hourly Bookings)'
-                    : 'Recommended Drivers (Outstation Journeys)'}
+                    ? 'Recommended Drivers (In City / Hourly)'
+                    : 'Recommended Drivers (Outstation Trips)'}
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-brand-50 text-brand-700 border border-brand-200">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-50 text-brand-700 border border-brand-200">
                   {displayedDrivers.length} Ready
                 </span>
               </div>
               <p className="text-xs text-slate-500 font-medium">
-                Rule 4 Fair Rotation • Rule 8 Verified Living Areas across Hyderabad
+                Verified KYC drivers • Pay direct cash to driver after ride completion
               </p>
             </div>
 

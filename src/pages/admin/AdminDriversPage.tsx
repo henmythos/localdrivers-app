@@ -106,15 +106,21 @@ export const AdminDriversPage: React.FC = () => {
     setTimeout(() => setActionMsg(null), 4000);
   };
 
-  const handleUpdateDocStatus = (driverId: string, docId: string, newStatus: 'Verified' | 'Rejected' | 'Under Review') => {
+  const handleUpdateDocStatus = async (driverId: string, docId: string, newStatus: 'Verified' | 'Rejected' | 'Under Review') => {
     const driver = drivers.find(d => d.id === driverId);
     if (!driver) return;
 
-    const updatedDocs = driver.documents.map(doc => 
+    const res = await driversService.verifyDocumentAsync(driverId, docId, newStatus);
+    if (!res.success) {
+      setActionMsg(res.error || 'Could not update document status on server.');
+      return;
+    }
+
+    const updatedDocs = driver.documents.map(doc =>
       doc.id === docId ? { ...doc, status: newStatus } : doc
     );
 
-    const allVerified = updatedDocs.every(doc => doc.status === 'Verified');
+    const allVerified = res.allVerified ?? updatedDocs.every(doc => doc.status === 'Verified');
 
     dbService.updateDriverProfile(driverId, {
       documents: updatedDocs,
@@ -123,16 +129,22 @@ export const AdminDriversPage: React.FC = () => {
     });
 
     setActionMsg(`Updated document status to ${newStatus} for ${driver.name}.`);
-    loadDrivers();
+    await loadDrivers();
     if (selectedDriverForDocs?.id === driverId) {
       const refreshed = dbService.getDriverById(driverId);
       if (refreshed) setSelectedDriverForDocs(refreshed);
     }
   };
 
-  const handleApproveAllDocs = (driverId: string) => {
+  const handleApproveAllDocs = async (driverId: string) => {
     const driver = drivers.find(d => d.id === driverId);
     if (!driver) return;
+
+    const ok = await driversService.approveDriverAsync(driverId);
+    if (!ok) {
+      setActionMsg('Failed to approve driver documents on server.');
+      return;
+    }
 
     const updatedDocs = driver.documents.map(doc => ({ ...doc, status: 'Verified' as const }));
 
@@ -144,7 +156,7 @@ export const AdminDriversPage: React.FC = () => {
     });
 
     setActionMsg(`Approved all documents & activated driver ${driver.name} (#${driver.driverCode}).`);
-    loadDrivers();
+    await loadDrivers();
     if (selectedDriverForDocs?.id === driverId) {
       const refreshed = dbService.getDriverById(driverId);
       if (refreshed) setSelectedDriverForDocs(refreshed);

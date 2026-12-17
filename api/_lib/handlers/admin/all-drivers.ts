@@ -1,5 +1,6 @@
 import { initDb } from '../../db.js';
-import { verifyAdminAuth, generateAdminToken, cleanEnvValue, getAuthSecret } from '../../auth.js';
+import { verifyAdminAuth } from '../../auth.js';
+import adminLoginHandler from './login.js';
 
 export default async function handler(req: any, res: any) {
   const reqId = `all-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -13,73 +14,9 @@ export default async function handler(req: any, res: any) {
     return res.status(200).end();
   }
 
-  // POST: Secure Server-Side Administrator Authentication (Backwards Compatibility)
+  // POST: Delegate to authoritative 2FA Admin Login handler (no un-OTP'd fallback)
   if (req.method === 'POST') {
-    try {
-      const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-      const rawUser = body.username || body.userId || body.user || body.identifier || body.email || '';
-      const rawPass = body.password || '';
-
-      const cleanUser = String(rawUser).trim().toLowerCase();
-      const cleanPass = String(rawPass);
-
-      if (!cleanUser || !cleanPass) {
-        return res.status(400).json({
-          success: false,
-          error: 'Administrator User ID and Password are required.',
-          requestId: reqId,
-        });
-      }
-
-      const configuredAdminUser = cleanEnvValue(process.env.ADMIN_USERNAME);
-      const configuredAdminPass = cleanEnvValue(process.env.ADMIN_PASSWORD);
-      const authSecret = getAuthSecret();
-
-      if (!configuredAdminUser || !configuredAdminPass || !authSecret) {
-        console.error(`[Admin Auth Config Error ${reqId}]: Server admin credentials or ADMIN_JWT_SECRET missing or unconfigured.`);
-        return res.status(500).json({
-          success: false,
-          error: 'Server authentication configuration error. Administrator credentials or security keys are not properly configured in the server environment.',
-          requestId: reqId,
-        });
-      }
-
-      // Strict identity match: only the explicitly configured administrator account is permitted.
-      // Undocumented aliases ('admin', 'ranjith') are strictly disallowed.
-      const isUserMatch = cleanUser === configuredAdminUser.toLowerCase();
-
-      // Strict password match: strictly case-sensitive comparison.
-      // Case-insensitivity and backdoors ('admin123') are strictly disallowed.
-      const isPassMatch = cleanPass === configuredAdminPass;
-
-      if (!isUserMatch || !isPassMatch) {
-        return res.status(401).json({
-          success: false,
-          error: 'Invalid administrator credentials.',
-          requestId: reqId,
-        });
-      }
-
-      // Generate cryptographically signed JWT for admin
-      const token = generateAdminToken(configuredAdminUser);
-
-      return res.status(200).json({
-        success: true,
-        token,
-        admin: {
-          username: configuredAdminUser,
-          role: 'ADMIN',
-        },
-        requestId: reqId,
-      });
-    } catch (err: any) {
-      console.error(`[Admin Auth Exception ${reqId}]:`, err.message || err);
-      return res.status(500).json({
-        success: false,
-        error: 'Administrator authentication failure.',
-        requestId: reqId,
-      });
-    }
+    return adminLoginHandler(req, res);
   }
 
   if (req.method !== 'GET') {

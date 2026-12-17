@@ -1,5 +1,35 @@
 import { initDb } from '../../db.js';
-import { verifyAdminAuth } from '../../auth.js';
+import { verifyAdminAuth, verifyDriverAuth, verifyFirebasePhoneToken, normalizePhone10 } from '../../auth.js';
+
+async function authorizeDriverMutation(
+  req: any,
+  body: any,
+  db: any,
+  targetDriverId: string
+): Promise<{ ok: true; actorRole: 'admin' | 'driver' } | { ok: false; status: 401 | 403; error: string }> {
+  if (verifyAdminAuth(req)) {
+    return { ok: true, actorRole: 'admin' };
+  }
+
+  const driverAuth = verifyDriverAuth(req);
+  if (driverAuth) {
+    if (String(driverAuth.sub) === String(targetDriverId)) {
+      return { ok: true, actorRole: 'driver' };
+    }
+    return { ok: false, status: 403, error: 'Forbidden: You cannot modify another driver profile.' };
+  }
+
+  const phoneCheck = await verifyFirebasePhoneToken(req, body);
+  if (phoneCheck.ok) {
+    const drvRes = await db.execute({ sql: `SELECT id, phone FROM drivers WHERE id = ? LIMIT 1;`, args: [targetDriverId] });
+    if (drvRes.rows.length > 0 && normalizePhone10(String(drvRes.rows[0].phone || '')) === phoneCheck.identity.phoneDigits10) {
+      return { ok: true, actorRole: 'driver' };
+    }
+    return { ok: false, status: 403, error: 'Forbidden: Verified mobile number does not match driver profile.' };
+  }
+
+  return { ok: false, status: 401, error: 'Unauthorized: Driver authentication required.' };
+}
 
 export default async function handler(req: any, res: any) {
   const reqId = `drv-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -28,14 +58,22 @@ export default async function handler(req: any, res: any) {
         }
 
         const existingRes = await db.execute({
-          sql: `SELECT id, area, living_area, services, vehicle_categories, outstation_notice_days FROM drivers WHERE id = ?;`,
+          sql: `SELECT id, name, phone, area, living_area, experience_years, description, services, vehicle_categories, outstation_notice_days FROM drivers WHERE id = ?;`,
           args: [driverId],
         });
         if (existingRes.rows.length === 0) {
           return res.status(404).json({ success: false, error: 'Driver record not found.', requestId: reqId });
         }
 
+        const authz = await authorizeDriverMutation(req, body, db, String(driverId));
+        if (!authz.ok) {
+          return res.status(authz.status).json({ success: false, error: authz.error, requestId: reqId });
+        }
+
         const existing = existingRes.rows[0];
+        const nextName = body.name && String(body.name).trim() ? String(body.name).trim() : String(existing.name || 'Driver Partner');
+        const nextExp = body.experienceYears !== undefined ? Math.max(0, Number(body.experienceYears) || 0) : Number(existing.experience_years || 1);
+        const nextDesc = body.description !== undefined ? String(body.description) : String(existing.description || '');
         const nextLivingArea = body.livingArea || body.area ? String(body.livingArea || body.area).trim() : String(existing.living_area || existing.area || 'Hyderabad');
         const nextNoticeDays = body.outstationNoticeDays !== undefined ? Math.max(0, Number(body.outstationNoticeDays) || 0) : Number(existing.outstation_notice_days || 1);
         const nextServicesJson = Array.isArray(body.services) && body.services.length > 0
@@ -47,14 +85,17 @@ export default async function handler(req: any, res: any) {
 
         let prefSql = `
           UPDATE drivers
-          SET living_area = ?,
+          SET name = ?,
+              experience_years = ?,
+              description = ?,
+              living_area = ?,
               area = ?,
               outstation_notice_days = ?,
               services = ?,
               vehicle_categories = ?,
               updated_at = CURRENT_TIMESTAMP
         `;
-        const prefArgs: any[] = [nextLivingArea, nextLivingArea, nextNoticeDays, nextServicesJson, nextVehiclesJson];
+        const prefArgs: any[] = [nextName, nextExp, nextDesc, nextLivingArea, nextLivingArea, nextNoticeDays, nextServicesJson, nextVehiclesJson];
 
         if (latitude && longitude) {
           prefSql += `, latitude = ?, longitude = ?, last_location_at = ?`;
@@ -66,9 +107,33 @@ export default async function handler(req: any, res: any) {
 
         await db.execute({ sql: prefSql, args: prefArgs });
 
+        if (body.documentUpdate && body.documentUpdate.type && body.documentUpdate.url) {
+          const docType = String(body.documentUpdate.type);
+          const docUrl = String(body.documentUpdate.url);
+          const existingDoc = await db.execute({
+            sql: `SELECT id FROM driver_documents WHERE driver_id = ? AND type = ? LIMIT 1;`,
+            args: [driverId, docType],
+          });
+          if (existingDoc.rows.length > 0) {
+            await db.execute({
+              sql: `UPDATE driver_documents SET url = ?, status = 'Under Review', uploaded_at = CURRENT_TIMESTAMP WHERE id = ?;`,
+              args: [docUrl, String(existingDoc.rows[0].id)],
+            });
+          } else {
+            const newDocId = `doc-${driverId}-${Date.now()}`;
+            await db.execute({
+              sql: `INSERT INTO driver_documents (id, driver_id, type, status, url, uploaded_at) VALUES (?, ?, ?, 'Under Review', ?, CURRENT_TIMESTAMP);`,
+              args: [newDocId, driverId, docType, docUrl],
+            });
+          }
+        }
+
         return res.status(200).json({
           success: true,
           driverId,
+          name: nextName,
+          experienceYears: nextExp,
+          description: nextDesc,
           livingArea: nextLivingArea,
           area: nextLivingArea,
           outstationNoticeDays: nextNoticeDays,
@@ -88,7 +153,7 @@ export default async function handler(req: any, res: any) {
       }
 
       const driverCheck = await db.execute({
-        sql: `SELECT id, name, status, is_hold, is_online, current_work_status, active_booking_id FROM drivers WHERE id = ?;`,
+        sql: `SELECT id, phone, name, status, is_hold, is_online, current_work_status, active_booking_id FROM drivers WHERE id = ?;`,
         args: [driverId],
       });
 
@@ -98,6 +163,11 @@ export default async function handler(req: any, res: any) {
           error: 'Driver record not found.',
           requestId: reqId,
         });
+      }
+
+      const authz = await authorizeDriverMutation(req, body, db, String(driverId));
+      if (!authz.ok) {
+        return res.status(authz.status).json({ success: false, error: authz.error, requestId: reqId });
       }
 
       const driver = driverCheck.rows[0];
@@ -179,12 +249,23 @@ export default async function handler(req: any, res: any) {
     }
   }
 
-  // GET: Public Customer Discovery & Driver Profile Query (Zero KYC Document Leakage)
+  // GET: Public Customer Discovery & Driver Profile Query (Zero KYC / PII / Financial Leakage)
   if (req.method === 'GET') {
     try {
       const url = new URL(req.url, 'http://localhost');
       const statusParam = url.searchParams.get('status') || req.query?.status;
       const idParam = url.searchParams.get('id') || req.query?.id;
+      const isAdminCaller = verifyAdminAuth(req);
+      const driverJwt = verifyDriverAuth(req);
+
+      // Non-approved driver queries require Administrator credentials
+      if (statusParam && statusParam !== 'Approved' && !isAdminCaller) {
+        return res.status(401).json({
+          success: false,
+          error: 'Unauthorized: Administrator credentials required for non-approved driver queries.',
+          requestId: reqId,
+        });
+      }
 
       let sql = `
         SELECT 
@@ -204,12 +285,12 @@ export default async function handler(req: any, res: any) {
         const cleanCode = String(idParam).replace(/^#/, '');
         sql += ` AND (id = ? OR driver_code = ? OR driver_code = ?)`;
         args.push(idParam, idParam, cleanCode);
-      } else if (statusParam === 'Approved') {
-        // Customer Discovery: Must be Approved, NOT on hold, Explicitly Online, and NOT on active assignment or trip
+        if (!isAdminCaller && !driverJwt) {
+          sql += ` AND status = 'Approved'`;
+        }
+      } else {
+        // Public discovery: Approved, NOT on hold, Explicitly Online, and available
         sql += ` AND status = 'Approved' AND is_hold = 0 AND is_online = 1 AND (current_work_status IS NULL OR current_work_status = 'available') AND (active_booking_id IS NULL OR active_booking_id = '')`;
-      } else if (statusParam) {
-        sql += ` AND status = ?`;
-        args.push(statusParam);
       }
 
       sql += ` ORDER BY rating DESC;`;
@@ -243,12 +324,26 @@ export default async function handler(req: any, res: any) {
           if (row.vehicle_categories) vehicleCategories = JSON.parse(String(row.vehicle_categories));
         } catch {}
 
+        const isPrivilegedOwnerOrAdmin =
+          isAdminCaller || (driverJwt && String(driverJwt.sub) === driverId);
+
         drivers.push({
           id: driverId,
           driverCode: String(row.driver_code || ''),
           name: String(row.name),
-          phone: String(row.phone),
-          email: String(row.email || ''),
+          ...(isPrivilegedOwnerOrAdmin
+            ? {
+                phone: String(row.phone || ''),
+                email: String(row.email || ''),
+                pendingCommissionFee: Number(row.pending_commission_fee) || 0,
+                paymentLinkUrl: String(row.payment_link_url || ''),
+                upiId: String(row.upi_id || ''),
+                activeBookingId: row.active_booking_id ? String(row.active_booking_id) : null,
+              }
+            : {
+                phone: '',
+                email: '',
+              }),
           photo: String(row.photo || ''),
           rating: Number(row.rating) || 5.0,
           totalTrips: Number(row.total_trips) || 0,
@@ -259,7 +354,6 @@ export default async function handler(req: any, res: any) {
           status: String(row.status),
           isOnline: Boolean(row.is_online),
           isHold: Boolean(row.is_hold),
-          pendingCommissionFee: Number(row.pending_commission_fee) || 0,
           startingPrice: Number(row.starting_price) || 299,
           distanceKm: Number(row.distance_km) || 2.5,
           latitude: Number(row.latitude) || 17.4126,
@@ -267,14 +361,11 @@ export default async function handler(req: any, res: any) {
           area: String(row.living_area || row.area || 'Hyderabad'),
           livingArea: String(row.living_area || row.area || 'Hyderabad'),
           outstationNoticeDays: Number(row.outstation_notice_days) || 1,
-          paymentLinkUrl: String(row.payment_link_url || ''),
-          upiId: String(row.upi_id || ''),
           city: String(row.city || 'Hyderabad'),
           verificationBadge: Boolean(row.verification_badge),
           description: String(row.description || ''),
           joinedDate: String(row.joined_date || ''),
           currentWorkStatus: String(row.current_work_status || 'available'),
-          activeBookingId: row.active_booking_id ? String(row.active_booking_id) : null,
         });
       }
 

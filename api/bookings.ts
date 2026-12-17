@@ -1,6 +1,13 @@
 import { initDb } from './_lib/db.js';
-import { verifyAdminAuth } from './_lib/auth.js';
+import { verifyAdminAuth, resolveRequestActor, normalizePhone10 } from './_lib/auth.js';
 import { dispatchUserNotification } from './_lib/notifications.js';
+import {
+  loadAppFareSettings,
+  buildPricingSnapshotFromSettings,
+  calculateTripChargesCore,
+  calculateEstimatedFareCore,
+  type CorePricingSnapshot,
+} from './_lib/billing.js';
 
 // Normalize SQLite 'YYYY-MM-DD HH:MM:SS' (UTC without Z) into valid ISO-8601 UTC string
 function toIsoUtc(ts: any): string {
@@ -42,50 +49,133 @@ export default async function handler(req: any, res: any) {
 
   const db = await initDb();
 
-  // GET: Fetch bookings (Single by id, by phone, by driverId, or admin all)
+  // GET: Fetch bookings (Role-Authorized: Admin, Assigned Driver, or Verified OTP Customer)
   if (req.method === 'GET') {
     try {
+      const actor = await resolveRequestActor(req);
+      if (actor.role === 'anonymous') {
+        return res.status(401).json({
+          success: false,
+          error: 'Authentication required. Please sign in with Mobile OTP to view bookings.',
+          requestId: reqId,
+        });
+      }
+
       const url = new URL(req.url, 'http://localhost');
       const idParam = url.searchParams.get('id') || req.query?.id;
       const phoneParam = url.searchParams.get('phone') || req.query?.phone;
       const emailParam = url.searchParams.get('email') || req.query?.email;
       const driverIdParam = url.searchParams.get('driverId') || req.query?.driverId;
-      const isAdmin = verifyAdminAuth(req);
 
       let sql = `SELECT * FROM bookings WHERE 1=1`;
       const args: any[] = [];
 
-      if (idParam) {
-        sql += ` AND id = ?`;
-        args.push(idParam);
-      } else if (driverIdParam) {
-        const cleanCode = String(driverIdParam).replace(/^#/, '');
-        sql += ` AND (driver_id = ? OR driver_code = ? OR driver_code = ?)`;
-        args.push(driverIdParam, driverIdParam, cleanCode);
-      } else if (phoneParam) {
-        // Match last 10 digits ignoring spaces, +, -, parentheses
-        const cleanDigits = String(phoneParam).replace(/\D/g, '').slice(-10);
-        sql += ` AND (customer_phone LIKE ? OR replace(replace(replace(replace(replace(customer_phone, ' ', ''), '+', ''), '-', ''), '(', ''), ')', '') LIKE ?)`;
-        args.push(`%${cleanDigits}`, `%${cleanDigits}`);
-      } else if (emailParam) {
-        const cleanEmail = String(emailParam).trim().toLowerCase();
-        sql += ` AND (LOWER(customer_email) = ? OR LOWER(data_json) LIKE ?)`;
-        args.push(cleanEmail, `%"customeremail":"${cleanEmail}"%`);
-      } else if (!isAdmin) {
-        return res.status(401).json({
-          success: false,
-          error: 'Please specify an id, customer phone, email, or administrator credentials.',
-        });
+      if (actor.role === 'driver') {
+        if (phoneParam || emailParam) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: Drivers cannot query customer booking histories by phone or email.',
+            requestId: reqId,
+          });
+        }
+        if (driverIdParam && String(driverIdParam) !== actor.driverId) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: Cannot inspect bookings assigned to another driver.',
+            requestId: reqId,
+          });
+        }
+        if (idParam) {
+          sql += ` AND id = ?`;
+          args.push(idParam);
+        } else {
+          sql += ` AND driver_id = ?`;
+          args.push(actor.driverId);
+        }
+      } else if (actor.role === 'customer') {
+        if (driverIdParam) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: Customers cannot query driver booking queues.',
+            requestId: reqId,
+          });
+        }
+        if (phoneParam) {
+          const requestedDigits = normalizePhone10(String(phoneParam));
+          if (!requestedDigits || requestedDigits !== actor.phoneDigits10) {
+            return res.status(403).json({
+              success: false,
+              error: 'Forbidden: You can only view bookings for your verified mobile number.',
+              requestId: reqId,
+            });
+          }
+        }
+        if (emailParam) {
+          const requestedEmail = String(emailParam).trim().toLowerCase();
+          if (!actor.email || requestedEmail !== actor.email) {
+            return res.status(403).json({
+              success: false,
+              error: 'Forbidden: Email filter does not match your authenticated session.',
+              requestId: reqId,
+            });
+          }
+        }
+
+        if (idParam) {
+          sql += ` AND id = ?`;
+          args.push(idParam);
+        } else {
+          sql += ` AND (customer_phone LIKE ? OR replace(replace(replace(replace(replace(customer_phone, ' ', ''), '+', ''), '-', ''), '(', ''), ')', '') LIKE ?)`;
+          args.push(`%${actor.phoneDigits10}`, `%${actor.phoneDigits10}`);
+        }
+      } else {
+        if (idParam) {
+          sql += ` AND id = ?`;
+          args.push(idParam);
+        } else if (driverIdParam) {
+          const cleanCode = String(driverIdParam).replace(/^#/, '');
+          sql += ` AND (driver_id = ? OR driver_code = ? OR driver_code = ?)`;
+          args.push(driverIdParam, driverIdParam, cleanCode);
+        } else if (phoneParam) {
+          const cleanDigits = String(phoneParam).replace(/\D/g, '').slice(-10);
+          sql += ` AND (customer_phone LIKE ? OR replace(replace(replace(replace(replace(customer_phone, ' ', ''), '+', ''), '-', ''), '(', ''), ')', '') LIKE ?)`;
+          args.push(`%${cleanDigits}`, `%${cleanDigits}`);
+        } else if (emailParam) {
+          const cleanEmail = String(emailParam).trim().toLowerCase();
+          sql += ` AND (LOWER(customer_email) = ? OR LOWER(data_json) LIKE ?)`;
+          args.push(cleanEmail, `%"customeremail":"${cleanEmail}"%`);
+        }
       }
 
       sql += ` ORDER BY created_at DESC;`;
 
       const result = await db.execute({ sql, args });
+      if (idParam && result.rows.length > 0) {
+        const targetRow = result.rows[0];
+        if (actor.role === 'driver' && String(targetRow.driver_id) !== actor.driverId) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: This booking is not assigned to you.',
+            requestId: reqId,
+          });
+        }
+        if (
+          actor.role === 'customer' &&
+          normalizePhone10(String(targetRow.customer_phone || '')) !== actor.phoneDigits10
+        ) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: This booking belongs to another customer mobile number.',
+            requestId: reqId,
+          });
+        }
+      }
+
       const bookings = result.rows.map(row => {
         let extraData: any = {};
         try {
           if (row.data_json) extraData = JSON.parse(String(row.data_json));
-        } catch {}
+        } catch { }
 
         const createdAtIso = toIsoUtc(row.created_at) || new Date().toISOString();
         const updatedAtIso = toIsoUtc(row.updated_at) || createdAtIso;
@@ -98,6 +188,11 @@ export default async function handler(req: any, res: any) {
         const resolvedPickupMapUrl =
           extraData.pickupMapUrl || `https://www.google.com/maps/search/?api=1&query=${fallbackMapQuery}`;
 
+        const rowStatus = String(row.status);
+        const hideDriverPhone = actor.role === 'customer' && rowStatus === 'Pending';
+        const hideOtpsFromDriver = actor.role === 'driver';
+        const hidePickupOtpPending = actor.role === 'customer' && rowStatus === 'Pending';
+
         // Spread extraData FIRST so authoritative SQL columns always win
         return {
           ...extraData,
@@ -107,11 +202,11 @@ export default async function handler(req: any, res: any) {
           customerPhone: String(row.customer_phone),
           driverId: String(row.driver_id),
           driverName: String(row.driver_name),
-          driverPhone: String(row.driver_phone || ''),
+          driverPhone: hideDriverPhone ? '' : String(row.driver_phone || ''),
           driverPhoto: String(row.driver_photo || ''),
           driverCode: String(row.driver_code || ''),
           serviceTitle: String(row.service_title),
-          status: String(row.status),
+          status: rowStatus,
           pickupLocation: String(row.pickup_location),
           destinationLocation: String(row.destination_location),
           date: String(row.date || ''),
@@ -119,8 +214,8 @@ export default async function handler(req: any, res: any) {
           notes: String(row.notes || ''),
           estimatedFare: Number(row.estimated_fare) || 0,
           finalFare: row.final_fare != null ? Number(row.final_fare) : undefined,
-          pickupOtp: row.pickup_otp || extraData.pickupOtp || '',
-          endOtp: row.end_otp || extraData.endOtp || '',
+          pickupOtp: (hideOtpsFromDriver || hidePickupOtpPending) ? '' : String(row.pickup_otp || extraData.pickupOtp || ''),
+          endOtp: hideOtpsFromDriver ? '' : String(row.end_otp || extraData.endOtp || ''),
           cancellationReason: row.cancellation_reason || extraData.cancellationReason || '',
           cancelledBy: row.cancelled_by || extraData.cancelledBy || '',
           cancellationDetails: row.cancellation_details || extraData.cancellationDetails || '',
@@ -135,9 +230,21 @@ export default async function handler(req: any, res: any) {
           customerEmail: row.customer_email || extraData.customerEmail || '',
           customerId: row.customer_id || extraData.customerId || '',
           tripStartTime: row.trip_start_time ? toIsoUtc(row.trip_start_time) : undefined,
+          tripStartedAt: row.trip_start_time ? toIsoUtc(row.trip_start_time) : undefined,
           tripEndTime: row.trip_end_time ? toIsoUtc(row.trip_end_time) : undefined,
+          tripCompletedAt: row.trip_end_time ? toIsoUtc(row.trip_end_time) : undefined,
           tripDurationMinutes: row.trip_duration_minutes != null ? Number(row.trip_duration_minutes) : undefined,
           waitingDurationMinutes: Number(row.waiting_duration_minutes) || 0,
+          odometerStartKm: row.odometer_start_km != null ? Number(row.odometer_start_km) : extraData.odometerStartKm,
+          odometerEndKm: row.odometer_end_km != null ? Number(row.odometer_end_km) : extraData.odometerEndKm,
+          actualTraveledKm: row.actual_traveled_km != null ? Number(row.actual_traveled_km) : extraData.actualTraveledKm,
+          nightCharges: row.night_charges != null ? Number(row.night_charges) : extraData.nightCharges,
+          extraKmCharges: row.extra_km_charges != null ? Number(row.extra_km_charges) : extraData.extraKmCharges,
+          disputeFlag: Boolean(row.dispute_flag || extraData.disputeFlag),
+          disputeReason: row.dispute_reason ? String(row.dispute_reason) : (extraData.disputeReason || undefined),
+          adminCorrectedBy: row.admin_corrected_by ? String(row.admin_corrected_by) : undefined,
+          adminCorrectedAt: row.admin_corrected_at ? toIsoUtc(row.admin_corrected_at) : undefined,
+          adminCorrectionReason: row.admin_correction_reason ? String(row.admin_correction_reason) : undefined,
           startLatitude: row.start_latitude != null ? Number(row.start_latitude) : undefined,
           startLongitude: row.start_longitude != null ? Number(row.start_longitude) : undefined,
           endLatitude: row.end_latitude != null ? Number(row.end_latitude) : undefined,
@@ -159,10 +266,18 @@ export default async function handler(req: any, res: any) {
     }
   }
 
-  // POST: Create / Trip Start / Trip Complete
+  // POST: Create / Trip Lifecycle (Strictly Role-Authorized)
   if (req.method === 'POST') {
     try {
       const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
+      const actor = await resolveRequestActor(req, body);
+      if (actor.role === 'anonymous') {
+        return res.status(401).json({
+          success: false,
+          error: 'Unauthorized: Please sign in via Mobile OTP before performing booking actions.',
+          requestId: reqId,
+        });
+      }
       const { action } = body;
 
       // 1. ACTION: START TRIP
@@ -184,19 +299,43 @@ export default async function handler(req: any, res: any) {
         const booking = bkgRes.rows[0];
         const bkgDriverId = String(booking.driver_id);
 
-        // Virtual 6-digit alphanumeric Pickup OTP Verification
+        if (actor.role !== 'admin' && (actor.role !== 'driver' || actor.driverId !== bkgDriverId)) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: Only the assigned driver or administrator can start this trip.',
+          });
+        }
+
+        // Virtual 6-digit alphanumeric Pickup OTP Verification (strict non-empty check)
         const enteredOtp = String(otp || pickupOtp || '').trim().toUpperCase();
         const expectedOtp = String(booking.pickup_otp || '').trim().toUpperCase();
-        if (enteredOtp && expectedOtp && enteredOtp !== expectedOtp) {
-          return res.status(400).json({
+        if (actor.role !== 'admin' || body.adminOverride !== true) {
+          if (!expectedOtp || !enteredOtp || enteredOtp !== expectedOtp) {
+            return res.status(400).json({
+              success: false,
+              error: enteredOtp
+                ? `Invalid Pickup OTP (${enteredOtp}). Please ask the customer for the correct 6-digit Virtual OTP.`
+                : 'Customer 6-digit Pickup OTP is required to start the trip.',
+            });
+          }
+        }
+
+        const currentStartStatus = String(booking.status);
+        if (!['Pending', 'Accepted', 'Driver Arriving'].includes(currentStartStatus)) {
+          return res.status(409).json({
             success: false,
-            error: `Invalid Pickup OTP (${enteredOtp}). Please ask the customer for the correct 6-digit Virtual OTP.`,
+            error: `Cannot start trip from status '${currentStartStatus}'.`,
           });
         }
 
         const nowIso = new Date().toISOString();
         const startLat = location?.latitude || null;
         const startLon = location?.longitude || null;
+        const rawOdoStart = body.odometerKm ?? body.odometerStartKm;
+        const odometerStartKm =
+          rawOdoStart !== undefined && rawOdoStart !== null && Number.isFinite(Number(rawOdoStart)) && Number(rawOdoStart) >= 0
+            ? Number(rawOdoStart)
+            : null;
 
         await db.execute({
           sql: `
@@ -205,10 +344,11 @@ export default async function handler(req: any, res: any) {
                 trip_start_time = ?,
                 start_latitude = ?,
                 start_longitude = ?,
+                odometer_start_km = COALESCE(?, odometer_start_km),
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?;
+            WHERE id = ? AND status IN ('Pending', 'Accepted', 'Driver Arriving');
           `,
-          args: [nowIso, startLat, startLon, bookingId],
+          args: [nowIso, startLat, startLon, odometerStartKm, bookingId],
         });
 
         await db.execute({
@@ -263,13 +403,32 @@ export default async function handler(req: any, res: any) {
         const booking = bkgRes.rows[0];
         const bkgDriverId = String(booking.driver_id);
 
-        // Virtual 6-digit numeric End PIN Verification
+        if (actor.role !== 'admin' && (actor.role !== 'driver' || actor.driverId !== bkgDriverId)) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: Only the assigned driver (with customer End PIN) or administrator can complete this trip.',
+          });
+        }
+
+        // Virtual 6-digit numeric End PIN Verification (strict non-empty check)
         const enteredPin = String(endOtp || endPin || '').trim();
         const expectedPin = String(booking.end_otp || '').trim();
-        if (enteredPin && expectedPin && enteredPin !== expectedPin) {
-          return res.status(400).json({
+        if (actor.role !== 'admin' || body.adminOverride !== true) {
+          if (!expectedPin || !enteredPin || enteredPin !== expectedPin) {
+            return res.status(400).json({
+              success: false,
+              error: enteredPin
+                ? `Invalid End PIN (${enteredPin}). Please ask customer for the correct 6-digit End PIN to finish trip.`
+                : 'Customer 6-digit End PIN is required to finish trip.',
+            });
+          }
+        }
+
+        const currentCompleteStatus = String(booking.status);
+        if (currentCompleteStatus !== 'In Progress' && !(actor.role === 'admin' && body.adminOverride === true)) {
+          return res.status(409).json({
             success: false,
-            error: `Invalid End PIN (${enteredPin}). Please ask customer for the correct 6-digit End PIN to finish trip.`,
+            error: `Cannot complete trip from status '${currentCompleteStatus}'. Trip must be In Progress first.`,
           });
         }
 
@@ -277,60 +436,56 @@ export default async function handler(req: any, res: any) {
         const endLat = location?.latitude || null;
         const endLon = location?.longitude || null;
         const startTimeStr = String(booking.trip_start_time || booking.created_at || nowIso);
-        const startTimeMs = new Date(startTimeStr).getTime();
+        const startTimeMs = new Date(toIsoUtc(startTimeStr)).getTime();
         const endTimeMs = new Date(nowIso).getTime();
-        const elapsedSeconds = Math.max(0, Math.floor((endTimeMs - startTimeMs) / 1000));
-        const durationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
-        const totalHoursExact = elapsedSeconds / 3600;
-        const daysElapsed = Math.floor(elapsedSeconds / 86400);
 
-        // Read live authoritative platform fare configuration from app_settings
-        let configuredHourly = 200;
-        let configuredMinHours = 2;
-        let configuredDaily24h = 2000;
-        let configuredOutstationDay = 2200;
-        let configuredDiscountPct = 10;
-        let configuredCommissionPct = 10;
+        let extraData: any = {};
         try {
-          const settingsRes = await db.execute(`SELECT key, value FROM app_settings;`);
-          const map: Record<string, string> = {};
-          for (const r of settingsRes.rows) {
-            map[String(r.key)] = String(r.value);
-          }
-          if (map['hourly_rate']) configuredHourly = Number(map['hourly_rate']) || 200;
-          if (map['minimum_hours']) configuredMinHours = Number(map['minimum_hours']) || 2;
-          if (map['daily_rate_24h']) configuredDaily24h = Number(map['daily_rate_24h']) || 2000;
-          if (map['outstation_rate_per_day']) configuredOutstationDay = Number(map['outstation_rate_per_day']) || 2200;
-          if (map['multi_day_discount_percent']) configuredDiscountPct = Number(map['multi_day_discount_percent']) || 10;
-          if (map['commission_percent']) configuredCommissionPct = Number(map['commission_percent']) || 10;
-        } catch {}
+          if (booking.data_json) extraData = JSON.parse(String(booking.data_json));
+        } catch { }
 
-        // Billing calculation adhering to configured pricing policy
-        const estimatedFare = Number(booking.estimated_fare) || 299;
-        const serviceTitle = String(booking.service_title || 'City Driver');
-        const baseHourlyRate = estimatedFare > 2000 ? Math.max(250, configuredHourly) : configuredHourly;
-        const minimumHours = serviceTitle === 'Outstation Driver' ? 12 : configuredMinHours;
-        const billableHours = Math.max(minimumHours, Math.ceil(totalHoursExact));
-
-        let finalFare = estimatedFare;
-        if (daysElapsed >= 1) {
-          const dailyRate = serviceTitle === 'Outstation Driver' ? configuredOutstationDay : configuredDaily24h;
-          const dailyBase = daysElapsed * dailyRate;
-          const remainingHours = Math.max(0, billableHours - daysElapsed * 24);
-          let timeCharge = dailyBase + (remainingHours * baseHourlyRate);
-          if (daysElapsed >= 2 && configuredDiscountPct > 0) {
-            timeCharge = Math.round(timeCharge * (1 - configuredDiscountPct / 100));
-          }
-          finalFare = Math.max(estimatedFare, timeCharge);
-        } else if (billableHours > minimumHours) {
-          const calculatedCharge = billableHours * baseHourlyRate;
-          finalFare = Math.max(estimatedFare, calculatedCharge);
+        const rawOdoEnd = body.odometerKm ?? body.odometerEndKm;
+        const odometerEndKm =
+          rawOdoEnd !== undefined && rawOdoEnd !== null && Number.isFinite(Number(rawOdoEnd)) && Number(rawOdoEnd) >= 0
+            ? Number(rawOdoEnd)
+            : null;
+        const odoStartKm = booking.odometer_start_km != null ? Number(booking.odometer_start_km) : null;
+        let actualTraveledKm = 0;
+        if (odoStartKm != null && odometerEndKm != null && odometerEndKm >= odoStartKm) {
+          actualTraveledKm = Number((odometerEndKm - odoStartKm).toFixed(1));
+        } else if (body.actualTraveledKm != null && Number(body.actualTraveledKm) > 0) {
+          actualTraveledKm = Number(body.actualTraveledKm);
+        } else if (extraData.actualTraveledKm && Number(extraData.actualTraveledKm) > 0) {
+          actualTraveledKm = Number(extraData.actualTraveledKm);
         }
 
-        // Platform Commission Fee (default 10%, configurable by Admin)
-        const commissionFee = Math.round(finalFare * (configuredCommissionPct / 100));
+        // Load live authoritative fare settings & use shared Billing Engine (exact parity with frontend)
+        const fareSettings = await loadAppFareSettings(db);
+        const estimatedFare = Number(booking.estimated_fare) || 299;
+        const serviceTitle = String(booking.service_title || 'City Driver');
+        const snapshot: CorePricingSnapshot =
+          extraData.pricingSnapshot || buildPricingSnapshotFromSettings(serviceTitle, fareSettings);
 
-        await db.execute({
+        const calc = calculateTripChargesCore(
+          {
+            serviceTitle,
+            estimatedFare,
+            tripStartedAt: toIsoUtc(startTimeStr),
+            createdAt: toIsoUtc(booking.created_at || nowIso),
+            tripCompletedAt: nowIso,
+            actualTraveledKm,
+            pricingSnapshot: snapshot,
+          },
+          endTimeMs
+        );
+
+        const durationMinutes = Math.max(1, Math.round(calc.elapsedSeconds / 60));
+        const finalFare = Math.max(estimatedFare, calc.totalEstimatedOrFinal);
+
+        // Platform Commission Fee (default 10%, configurable by Admin)
+        const commissionFee = Math.round(finalFare * (fareSettings.commissionPercent / 100));
+
+        const completeUpdate = await db.execute({
           sql: `
             UPDATE bookings 
             SET status = 'Completed',
@@ -340,11 +495,34 @@ export default async function handler(req: any, res: any) {
                 commission_fee = ?,
                 end_latitude = ?,
                 end_longitude = ?,
+                odometer_end_km = COALESCE(?, odometer_end_km),
+                actual_traveled_km = ?,
+                night_charges = ?,
+                extra_km_charges = ?,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?;
+            WHERE id = ? AND status != 'Completed';
           `,
-          args: [nowIso, durationMinutes, finalFare, commissionFee, endLat, endLon, bookingId],
+          args: [
+            nowIso,
+            durationMinutes,
+            finalFare,
+            commissionFee,
+            endLat,
+            endLon,
+            odometerEndKm,
+            actualTraveledKm,
+            calc.nightCharges,
+            calc.distanceBasedCharge,
+            bookingId,
+          ],
         });
+
+        if (completeUpdate.rowsAffected === 0) {
+          return res.status(409).json({
+            success: false,
+            error: 'Booking has already been completed.',
+          });
+        }
 
         // Driver availability restoration & 10% Platform Commission Hold enforcement
         const driverRes = await db.execute({
@@ -419,15 +597,34 @@ export default async function handler(req: any, res: any) {
           return res.status(400).json({ success: false, error: 'bookingId is required.' });
         }
 
+        const cashBkgRes = await db.execute({ sql: `SELECT id, driver_id, status FROM bookings WHERE id = ?;`, args: [bookingId] });
+        if (cashBkgRes.rows.length === 0) {
+          return res.status(404).json({ success: false, error: 'Booking not found.' });
+        }
+        const cashRow = cashBkgRes.rows[0];
+        if (actor.role !== 'admin' && (actor.role !== 'driver' || actor.driverId !== String(cashRow.driver_id))) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: Only the assigned driver or administrator can confirm cash collection.',
+          });
+        }
+
+        if (String(cashRow.status) !== 'Completed') {
+          return res.status(409).json({
+            success: false,
+            error: `Cannot confirm cash collection while trip status is '${cashRow.status}'. Complete the trip first.`,
+          });
+        }
+
         const nowIso = new Date().toISOString();
         await db.execute({
           sql: `
             UPDATE bookings 
             SET cash_collected = 1,
-                cash_collected_at = ?,
+                cash_collected_at = COALESCE(cash_collected_at, ?),
                 payment_status = 'paid',
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?;
+            WHERE id = ? AND status = 'Completed';
           `,
           args: [nowIso, bookingId],
         });
@@ -461,10 +658,30 @@ export default async function handler(req: any, res: any) {
         const booking = bkgRes.rows[0];
         const bkgDriverId = String(booking.driver_id);
 
-        await db.execute({
-          sql: `UPDATE bookings SET status = 'Accepted', updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
+        if (actor.role !== 'admin' && (actor.role !== 'driver' || actor.driverId !== bkgDriverId)) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: Only the assigned driver or administrator can accept this booking.',
+          });
+        }
+
+        if (String(booking.status) !== 'Pending') {
+          return res.status(409).json({
+            success: false,
+            error: `Cannot accept booking in status '${booking.status}'.`,
+          });
+        }
+
+        const acceptRes = await db.execute({
+          sql: `UPDATE bookings SET status = 'Accepted', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Pending';`,
           args: [bookingId],
         });
+        if (acceptRes.rowsAffected === 0) {
+          return res.status(409).json({
+            success: false,
+            error: 'Booking is no longer Pending and could not be accepted.',
+          });
+        }
 
         await db.execute({
           sql: `UPDATE drivers SET current_work_status = 'assigned', active_booking_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
@@ -507,6 +724,17 @@ export default async function handler(req: any, res: any) {
         }
 
         const booking = bkgRes.rows[0];
+        const bkgCustomerPhone10 = normalizePhone10(String(booking.customer_phone || ''));
+        const isAllowedToPass =
+          actor.role === 'admin' ||
+          (actor.role === 'driver' && actor.driverId === String(booking.driver_id)) ||
+          (actor.role === 'customer' && bkgCustomerPhone10 === actor.phoneDigits10);
+        if (!isAllowedToPass) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: You are not authorized to reassign or pass this booking.',
+          });
+        }
         if (String(booking.status) !== 'Pending') {
           return res.status(200).json({
             success: true,
@@ -520,7 +748,7 @@ export default async function handler(req: any, res: any) {
         let extraData: any = {};
         try {
           if (booking.data_json) extraData = JSON.parse(String(booking.data_json));
-        } catch {}
+        } catch { }
 
         const rejectedDriverIds: string[] = Array.isArray(extraData.rejectedDriverIds)
           ? [...extraData.rejectedDriverIds]
@@ -529,20 +757,32 @@ export default async function handler(req: any, res: any) {
           rejectedDriverIds.push(oldDriverId);
         }
 
-        // Find next available online driver excluding all drivers who already passed/rejected
+        // Find next available online driver excluding all drivers who already passed/rejected,
+        // filtering for service capability match (e.g. City Driver vs Outstation Driver)
         const excludePlaceholders = rejectedDriverIds.map(() => '?').join(', ');
-        const nextDriverRes = await db.execute({
+        const candidatePoolRes = await db.execute({
           sql: `
-            SELECT id, name, phone, photo, driver_code 
+            SELECT id, name, phone, photo, driver_code, services 
             FROM drivers 
             WHERE status = 'Approved' 
               AND is_online = 1 
               AND is_hold = 0 
               AND (current_work_status IS NULL OR current_work_status = 'available')
               AND id NOT IN (${excludePlaceholders})
-            LIMIT 1;
+            ORDER BY rating DESC
+            LIMIT 25;
           `,
           args: rejectedDriverIds,
+        });
+
+        const requiredService = String(booking.service_title || 'City Driver');
+        const nextDriverRow = candidatePoolRes.rows.find((d: any) => {
+          try {
+            const parsedServices = d.services ? JSON.parse(String(d.services)) : ['City Driver'];
+            return Array.isArray(parsedServices) && parsedServices.includes(requiredService);
+          } catch {
+            return requiredService === 'City Driver';
+          }
         });
 
         const nowIso = new Date().toISOString();
@@ -555,14 +795,30 @@ export default async function handler(req: any, res: any) {
         if (oldDrvRes.rows.length > 0 && oldDrvRes.rows[0].active_booking_id === bookingId) {
           const oldNextStatus = Boolean(oldDrvRes.rows[0].is_online) ? 'available' : 'offline';
           await db.execute({
-            sql: `UPDATE drivers SET current_work_status = ?, active_booking_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
-            args: [oldNextStatus, oldDriverId],
+            sql: `UPDATE drivers SET current_work_status = ?, active_booking_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND active_booking_id = ?;`,
+            args: [oldNextStatus, oldDriverId, bookingId],
           });
         }
 
-        if (nextDriverRes.rows.length > 0) {
-          const nextDrv = nextDriverRes.rows[0];
+        let claimedNextDrv: any = null;
+        if (nextDriverRow) {
+          const claimNextRes = await db.execute({
+            sql: `
+              UPDATE drivers 
+              SET current_work_status = 'assigned', active_booking_id = ?, updated_at = CURRENT_TIMESTAMP 
+              WHERE id = ? AND status = 'Approved' AND is_online = 1 AND is_hold = 0 AND (current_work_status IS NULL OR current_work_status = 'available');
+            `,
+            args: [bookingId, String(nextDriverRow.id)],
+          });
+          if (claimNextRes.rowsAffected > 0) {
+            claimedNextDrv = nextDriverRow;
+          }
+        }
+
+        if (claimedNextDrv) {
+          const nextDrv = claimedNextDrv;
           const nextDrvId = String(nextDrv.id);
+          const rejectedJson = JSON.stringify(rejectedDriverIds);
           const updatedDataJson = JSON.stringify({
             ...extraData,
             rejectedDriverIds,
@@ -578,6 +834,7 @@ export default async function handler(req: any, res: any) {
                   driver_photo = ?, 
                   driver_code = ?, 
                   status = 'Pending',
+                  rejected_driver_ids = ?,
                   data_json = ?,
                   updated_at = CURRENT_TIMESTAMP 
               WHERE id = ?;
@@ -588,15 +845,10 @@ export default async function handler(req: any, res: any) {
               String(nextDrv.phone),
               String(nextDrv.photo || ''),
               String(nextDrv.driver_code || ''),
+              rejectedJson,
               updatedDataJson,
               bookingId,
             ],
-          });
-
-          // Reserve next driver
-          await db.execute({
-            sql: `UPDATE drivers SET current_work_status = 'assigned', active_booking_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
-            args: [bookingId, nextDrvId],
           });
 
           await dispatchUserNotification(db, {
@@ -638,8 +890,8 @@ export default async function handler(req: any, res: any) {
           rejectedDriverIds,
         });
         await db.execute({
-          sql: `UPDATE bookings SET status = 'Cancelled', cancellation_reason = ?, cancelled_by = 'driver', data_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
-          args: [passReason, cancelledDataJson, bookingId],
+          sql: `UPDATE bookings SET status = 'Cancelled', cancellation_reason = ?, cancelled_by = 'driver', rejected_driver_ids = ?, data_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
+          args: [passReason, JSON.stringify(rejectedDriverIds), cancelledDataJson, bookingId],
         });
 
         return res.status(200).json({
@@ -669,6 +921,23 @@ export default async function handler(req: any, res: any) {
 
         const booking = bkgRes.rows[0];
         const bkgDriverId = String(booking.driver_id);
+        const bkgCustomerPhone10 = normalizePhone10(String(booking.customer_phone || ''));
+        const isAllowedToCancel =
+          actor.role === 'admin' ||
+          (actor.role === 'driver' && actor.driverId === bkgDriverId) ||
+          (actor.role === 'customer' && bkgCustomerPhone10 === actor.phoneDigits10);
+        if (!isAllowedToCancel) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: You are not authorized to cancel this booking.',
+          });
+        }
+        if (String(booking.status) === 'Completed' && actor.role !== 'admin') {
+          return res.status(409).json({
+            success: false,
+            error: 'Completed rides cannot be cancelled.',
+          });
+        }
         const cleanReason = String(reason || cancellationReason || 'Customer cancelled booking').trim();
         const whoCancelled = String(cancelledBy || 'customer').trim();
         const extraDetails = details ? String(details).trim() : null;
@@ -739,7 +1008,222 @@ export default async function handler(req: any, res: any) {
         });
       }
 
-      // 3. DEFAULT: CREATE / ASSIGN BOOKING (Atomic & Race-Safe)
+      // 6. ACTION: RAISE DISPUTE (Customer, Driver, or Admin)
+      if (action === 'raise_dispute') {
+        const { bookingId, reason } = body;
+        if (!bookingId || !reason || !String(reason).trim()) {
+          return res.status(400).json({ success: false, error: 'bookingId and dispute reason are required.' });
+        }
+        const bkgRes = await db.execute({ sql: `SELECT * FROM bookings WHERE id = ?;`, args: [bookingId] });
+        if (bkgRes.rows.length === 0) {
+          return res.status(404).json({ success: false, error: 'Booking not found.' });
+        }
+        const booking = bkgRes.rows[0];
+        const bkgCustomerPhone10 = normalizePhone10(String(booking.customer_phone || ''));
+        const allowedDispute =
+          actor.role === 'admin' ||
+          (actor.role === 'driver' && actor.driverId === String(booking.driver_id)) ||
+          (actor.role === 'customer' && bkgCustomerPhone10 === actor.phoneDigits10);
+        if (!allowedDispute) {
+          return res.status(403).json({ success: false, error: 'Forbidden: Not authorized to flag this booking.' });
+        }
+
+        const cleanDisputeReason = String(reason).trim();
+        await db.execute({
+          sql: `
+            UPDATE bookings
+            SET dispute_flag = 1,
+                dispute_reason = ?,
+                status = CASE WHEN status = 'Completed' THEN 'Disputed' ELSE status END,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?;
+          `,
+          args: [cleanDisputeReason, bookingId],
+        });
+
+        return res.status(200).json({
+          success: true,
+          bookingId,
+          disputeFlag: true,
+          disputeReason: cleanDisputeReason,
+          message: 'Dispute recorded and escalated to platform operations.',
+        });
+      }
+
+      // 7. ACTION: ADMIN TRIP CORRECTION (Persisted in Turso)
+      if (action === 'admin_correct') {
+        if (actor.role !== 'admin') {
+          return res.status(403).json({ success: false, error: 'Forbidden: Administrator privileges required.' });
+        }
+        const { bookingId, changes = {}, reason = 'Administrative correction' } = body;
+        if (!bookingId) {
+          return res.status(400).json({ success: false, error: 'bookingId is required.' });
+        }
+        const bkgRes = await db.execute({ sql: `SELECT * FROM bookings WHERE id = ?;`, args: [bookingId] });
+        if (bkgRes.rows.length === 0) {
+          return res.status(404).json({ success: false, error: 'Booking not found.' });
+        }
+        const existing = bkgRes.rows[0];
+        const nextStatus = changes.status ? String(changes.status) : String(existing.status);
+        const nextFinalFare =
+          changes.finalFare !== undefined && changes.finalFare !== null
+            ? Number(changes.finalFare)
+            : (existing.final_fare != null ? Number(existing.final_fare) : null);
+        const nextCommission =
+          nextFinalFare != null ? Math.round(nextFinalFare * 0.10) : Number(existing.commission_fee || 0);
+        const nextPickup = changes.pickupLocation ? String(changes.pickupLocation) : String(existing.pickup_location);
+        const nextDest = changes.destinationLocation !== undefined ? String(changes.destinationLocation) : String(existing.destination_location);
+        const nextNotes = changes.notes !== undefined ? String(changes.notes) : String(existing.notes || '');
+        const adminWho = process.env.ADMIN_USERNAME?.trim() || 'Admin';
+        const correctedAtIso = new Date().toISOString();
+
+        await db.execute({
+          sql: `
+            UPDATE bookings
+            SET status = ?,
+                final_fare = ?,
+                commission_fee = ?,
+                pickup_location = ?,
+                destination_location = ?,
+                notes = ?,
+                dispute_flag = CASE WHEN ? = 'Completed' THEN 0 ELSE dispute_flag END,
+                admin_corrected_by = ?,
+                admin_corrected_at = ?,
+                admin_correction_reason = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?;
+          `,
+          args: [
+            nextStatus,
+            nextFinalFare,
+            nextCommission,
+            nextPickup,
+            nextDest,
+            nextNotes,
+            nextStatus,
+            adminWho,
+            correctedAtIso,
+            String(reason).trim(),
+            bookingId,
+          ],
+        });
+
+        // If status changed to Completed or Cancelled, ensure active_booking_id on driver is released if pointing here
+        if (nextStatus === 'Completed' || nextStatus === 'Cancelled') {
+          const dRes = await db.execute({ sql: `SELECT is_online, active_booking_id FROM drivers WHERE id = ?;`, args: [String(existing.driver_id)] });
+          if (dRes.rows.length > 0 && String(dRes.rows[0].active_booking_id) === String(bookingId)) {
+            const availStatus = Boolean(dRes.rows[0].is_online) ? 'available' : 'offline';
+            await db.execute({
+              sql: `UPDATE drivers SET current_work_status = ?, active_booking_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
+              args: [availStatus, String(existing.driver_id)],
+            });
+          }
+        }
+
+        return res.status(200).json({
+          success: true,
+          bookingId,
+          status: nextStatus,
+          finalFare: nextFinalFare,
+          commissionFee: nextCommission,
+          adminCorrectedBy: adminWho,
+          adminCorrectedAt: correctedAtIso,
+          adminCorrectionReason: String(reason).trim(),
+          message: `Administrative correction saved for booking ${bookingId}.`,
+        });
+      }
+
+      // 8. ACTION: ADMIN MANUAL DRIVER REASSIGNMENT (Atomic & Persisted)
+      if (action === 'admin_reassign') {
+        if (actor.role !== 'admin') {
+          return res.status(403).json({ success: false, error: 'Forbidden: Administrator privileges required.' });
+        }
+        const { bookingId, newDriverId } = body;
+        if (!bookingId || !newDriverId) {
+          return res.status(400).json({ success: false, error: 'bookingId and newDriverId are required.' });
+        }
+        const bkgRes = await db.execute({ sql: `SELECT * FROM bookings WHERE id = ?;`, args: [bookingId] });
+        if (bkgRes.rows.length === 0) {
+          return res.status(404).json({ success: false, error: 'Booking not found.' });
+        }
+        const booking = bkgRes.rows[0];
+        if (!['Pending', 'Accepted', 'Driver Arriving'].includes(String(booking.status))) {
+          return res.status(409).json({ success: false, error: `Cannot reassign booking in status '${booking.status}'.` });
+        }
+
+        const newDrvRes = await db.execute({
+          sql: `SELECT id, name, phone, photo, driver_code, status, is_hold FROM drivers WHERE id = ? LIMIT 1;`,
+          args: [newDriverId],
+        });
+        if (newDrvRes.rows.length === 0) {
+          return res.status(404).json({ success: false, error: 'Target driver not found.' });
+        }
+        const targetDrv = newDrvRes.rows[0];
+        if (String(targetDrv.status) !== 'Approved' || Boolean(targetDrv.is_hold)) {
+          return res.status(409).json({ success: false, error: 'Target driver must be Approved and not on Hold.' });
+        }
+
+        const claimTarget = await db.execute({
+          sql: `UPDATE drivers SET current_work_status = 'assigned', active_booking_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND (current_work_status IS NULL OR current_work_status = 'available' OR active_booking_id = ?);`,
+          args: [bookingId, String(targetDrv.id), bookingId],
+        });
+        if (claimTarget.rowsAffected === 0) {
+          return res.status(409).json({ success: false, error: 'Target driver is currently busy on another active trip.' });
+        }
+
+        const oldDriverId = String(booking.driver_id);
+        if (oldDriverId !== String(targetDrv.id)) {
+          const oldDrv = await db.execute({ sql: `SELECT is_online, active_booking_id FROM drivers WHERE id = ?;`, args: [oldDriverId] });
+          if (oldDrv.rows.length > 0 && String(oldDrv.rows[0].active_booking_id) === String(bookingId)) {
+            const oldState = Boolean(oldDrv.rows[0].is_online) ? 'available' : 'offline';
+            await db.execute({
+              sql: `UPDATE drivers SET current_work_status = ?, active_booking_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
+              args: [oldState, oldDriverId],
+            });
+          }
+        }
+
+        await db.execute({
+          sql: `UPDATE bookings SET driver_id = ?, driver_name = ?, driver_phone = ?, driver_photo = ?, driver_code = ?, status = 'Pending', updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
+          args: [
+            String(targetDrv.id),
+            String(targetDrv.name),
+            String(targetDrv.phone),
+            String(targetDrv.photo || ''),
+            String(targetDrv.driver_code || ''),
+            bookingId,
+          ],
+        });
+
+        await dispatchUserNotification(db, {
+          recipientRole: 'driver',
+          recipientId: String(targetDrv.id),
+          recipientPhone: String(targetDrv.phone || ''),
+          title: `Assigned by Admin • ₹${booking.estimated_fare || 400}`,
+          body: `Pickup: ${booking.pickup_location}. Open Dashboard to accept.`,
+          type: 'booking_request',
+          bookingId,
+          link: '/driver/dashboard',
+        });
+
+        return res.status(200).json({
+          success: true,
+          bookingId,
+          driverId: String(targetDrv.id),
+          driverName: String(targetDrv.name),
+          status: 'Pending',
+          message: `Booking ${bookingId} reassigned to ${targetDrv.name}.`,
+        });
+      }
+
+      // 3. DEFAULT: CREATE / ASSIGN BOOKING (Atomic & Race-Safe, Verified Customer or Admin)
+      if (actor.role === 'driver') {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: Driver tokens cannot create customer bookings.',
+        });
+      }
+
       const {
         driverId,
         driverName: _ignoreDriverName,
@@ -748,7 +1232,7 @@ export default async function handler(req: any, res: any) {
         driverCode: _ignoreDriverCode,
         status: _ignoreStatus,
         customerName,
-        customerPhone,
+        customerPhone: rawCustomerPhone,
         customerEmail,
         customerId,
         serviceTitle,
@@ -761,6 +1245,18 @@ export default async function handler(req: any, res: any) {
         idempotencyKey,
         ...otherDetails
       } = body;
+
+      let customerPhone = String(rawCustomerPhone || '').trim();
+      if (actor.role === 'customer') {
+        const bodyPhone10 = normalizePhone10(customerPhone);
+        if (bodyPhone10 && bodyPhone10 !== actor.phoneDigits10) {
+          return res.status(403).json({
+            success: false,
+            error: 'Forbidden: Booking mobile number must match your verified OTP mobile number.',
+          });
+        }
+        customerPhone = actor.phoneDigits10;
+      }
 
       if (!driverId || !customerPhone || !pickupLocation) {
         return res.status(400).json({
@@ -879,8 +1375,51 @@ export default async function handler(req: any, res: any) {
           ? `https://www.google.com/maps/search/?api=1&query=${Number(rawPickupCoords.latitude).toFixed(6)},${Number(rawPickupCoords.longitude).toFixed(6)}`
           : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(String(pickupLocation || 'Hyderabad'))}`);
 
+      const resolvedServiceTitle = String(serviceTitle || 'City Driver');
+      const fareSettings = await loadAppFareSettings(db);
+      const pricingSnapshot = buildPricingSnapshotFromSettings(resolvedServiceTitle, fareSettings);
+      const minHours =
+        resolvedServiceTitle === 'Outstation Driver'
+          ? Math.max(12, fareSettings.minimumHours)
+          : fareSettings.minimumHours;
+      const minBaseFare = Math.round(minHours * fareSettings.hourlyRate);
+
+      let authoritativeEstimatedFare = Math.max(minBaseFare, Number(estimatedFare) || minBaseFare);
+      const hasRouteCalculationInputs =
+        otherDetails.estimatedDistanceKm != null ||
+        body.outboundDistanceKm != null ||
+        otherDetails.expectedTotalDurationHours != null ||
+        otherDetails.expectedDrivingMinutes != null;
+
+      if (hasRouteCalculationInputs) {
+        const estResult = calculateEstimatedFareCore({
+          serviceType: resolvedServiceTitle,
+          hourlyRate: fareSettings.hourlyRate,
+          minimumHours: minHours,
+          partialHourRule: 'ceil_hour',
+          dailyRate24h: fareSettings.dailyRate24h,
+          multiDayDiscountPercent: fareSettings.multiDayDiscountPercent,
+          outstationRatePerDay: fareSettings.outstationRatePerDay,
+          outstationIncludedKmPerDay: fareSettings.outstationIncludedKmPerDay,
+          outstationExtraKmRate: fareSettings.outstationExtraKmRate,
+          nightAllowance: fareSettings.nightAllowance,
+          waitingChargePerHour: fareSettings.waitingChargePerHour,
+          outboundDistanceKm: Number(body.outboundDistanceKm ?? otherDetails.estimatedDistanceKm ?? 0),
+          outboundDurationMinutes: Number(body.outboundDurationMinutes ?? otherDetails.expectedDrivingMinutes ?? 0),
+          returnDistanceKm: Number(body.returnDistanceKm ?? 0),
+          returnDurationMinutes: Number(body.returnDurationMinutes ?? 0),
+          isReturnTrip: Boolean(otherDetails.isReturnTrip),
+          waitingHours: Number(otherDetails.expectedWaitingHours ?? 0),
+          expectedTotalDurationHours:
+            otherDetails.expectedTotalDurationHours != null ? Number(otherDetails.expectedTotalDurationHours) : undefined,
+          returnJourneyOption: (otherDetails.returnJourneyOption as any) || 'one_way',
+        });
+        authoritativeEstimatedFare = Math.max(minBaseFare, estResult.totalEstimatedFare);
+      }
+
       const dataJson = JSON.stringify({
         ...(otherDetails || {}),
+        pricingSnapshot,
         pickupMapUrl: resolvedPickupMapUrl,
         customerEmail: cleanCustomerEmail || undefined,
         customerId: cleanCustomerId || undefined,
@@ -913,13 +1452,13 @@ export default async function handler(req: any, res: any) {
             String(driverRow.phone),
             String(driverRow.photo || ''),
             canonicalDriverCode,
-            serviceTitle || 'City Driver',
+            resolvedServiceTitle,
             pickupLocation,
             destinationLocation || '',
             date || '',
             time || '',
             notes || '',
-            Number(estimatedFare) || 299,
+            authoritativeEstimatedFare,
             idempotencyKey || bookingId,
             dataJson,
             pickupOtp,
@@ -939,13 +1478,13 @@ export default async function handler(req: any, res: any) {
           try {
             const existingCust = cleanCustPhone10.length >= 10
               ? await db.execute({
-                  sql: `SELECT id FROM customers WHERE phone = ? OR replace(replace(replace(phone, ' ', ''), '+', ''), '-', '') LIKE ? LIMIT 1;`,
-                  args: [cleanCustPhone10, `%${cleanCustPhone10}`],
-                })
+                sql: `SELECT id FROM customers WHERE phone = ? OR replace(replace(replace(phone, ' ', ''), '+', ''), '-', '') LIKE ? LIMIT 1;`,
+                args: [cleanCustPhone10, `%${cleanCustPhone10}`],
+              })
               : await db.execute({
-                  sql: `SELECT id FROM customers WHERE LOWER(email) = ? LIMIT 1;`,
-                  args: [cleanCustomerEmail],
-                });
+                sql: `SELECT id FROM customers WHERE LOWER(email) = ? LIMIT 1;`,
+                args: [cleanCustomerEmail],
+              });
 
             if (existingCust.rows.length > 0) {
               await db.execute({
@@ -1014,11 +1553,11 @@ export default async function handler(req: any, res: any) {
         customerId: cleanCustomerId,
         driverId: canonicalDriverId,
         driverName: String(driverRow.name),
-        driverPhone: String(driverRow.phone),
+        driverPhone: actor.role === 'customer' ? '' : String(driverRow.phone),
         driverPhoto: String(driverRow.photo || ''),
         driverCode: canonicalDriverCode,
         driverLivingArea,
-        serviceTitle: serviceTitle || 'City Driver',
+        serviceTitle: resolvedServiceTitle,
         status: 'Pending',
         pickupLocation,
         pickupMapUrl: resolvedPickupMapUrl,
@@ -1026,7 +1565,8 @@ export default async function handler(req: any, res: any) {
         date: date || '',
         time: time || '',
         notes: notes || '',
-        estimatedFare: Number(estimatedFare) || 299,
+        estimatedFare: authoritativeEstimatedFare,
+        pricingSnapshot,
         pickupOtp,
         endOtp,
         vehicleType,

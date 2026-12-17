@@ -873,12 +873,12 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 ) : (
                   <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
                     <div>
-                      <p className="text-xs font-bold text-slate-900">Verify Mobile Number with OTP (Recommended)</p>
-                      <p className="text-[10px] text-slate-500">Sign in once with SMS OTP to link your rides, live tracking, and digital receipts.</p>
+                      <p className="text-xs font-bold text-slate-900">Verify Mobile Number with OTP *</p>
+                      <p className="text-[10px] text-slate-500">SMS OTP verification is required to dispatch your driver and unlock your ride OTP.</p>
                     </div>
                     <PhoneOtpAuthBox
                       label="Send OTP to Mobile"
-                      verifyLabel="Verify & Link Rider"
+                      verifyLabel="Verify & Continue Booking"
                       defaultPhone={customerPhone}
                       onSuccess={(verifiedUser) => {
                         if (verifiedUser.phoneDigits10) {
@@ -914,9 +914,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                     <input
                       type="tel"
                       maxLength={10}
+                      readOnly={Boolean(isSignedIn && user?.phoneDigits10)}
                       value={customerPhone}
                       onChange={e => setCustomerPhone(e.target.value.replace(/\D/g, ''))}
-                      className="w-full pl-12 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-bold"
+                      className={`w-full pl-12 pr-3.5 py-2.5 rounded-xl border text-xs font-bold ${
+                        isSignedIn && user?.phoneDigits10
+                          ? 'border-emerald-200 bg-emerald-50/50 text-slate-700 cursor-not-allowed'
+                          : 'border-slate-300'
+                      }`}
                       placeholder="98765 43210"
                     />
                   </div>
@@ -988,7 +993,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 </button>
                 <button
                   onClick={handleConfirmBooking}
-                  disabled={isSubmitting || !customerPhone || customerPhone.length < 10}
+                  disabled={isSubmitting || !isSignedIn || !customerPhone || customerPhone.length < 10}
                   className="px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl shadow-md flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? (
@@ -1015,9 +1020,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               </div>
 
               <div>
-                <h4 className="text-2xl font-black text-slate-900">Booking Confirmed!</h4>
+                <h4 className="text-2xl font-black text-slate-900">
+                  {createdBooking.status === 'Pending' ? 'Booking Request Sent!' : 'Booking Confirmed!'}
+                </h4>
                 <p className="text-xs text-slate-500 mt-1">
-                  Your ride booking has been dispatched to <strong>{driver.name}</strong>.
+                  {createdBooking.status === 'Pending'
+                    ? <>Your booking request was dispatched to <strong>{driver.name}</strong>. Waiting up to 60s for driver acceptance.</>
+                    : <>Your ride booking is confirmed with <strong>{driver.name}</strong>.</>}
                 </p>
               </div>
 
@@ -1046,7 +1055,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500 font-medium">Driver Contact:</span>
-                  <span className="font-bold text-slate-900">+91 {driver.phone}</span>
+                  <span className="font-bold text-slate-900">
+                    {createdBooking.status === 'Pending' ? 'Hidden until driver accepts' : `+91 ${createdBooking.driverPhone || driver.phone}`}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500 font-medium">Estimated Fare:</span>

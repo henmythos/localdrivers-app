@@ -20,12 +20,14 @@ export default {
           600: '#e09f00',
         },
         brand: {
-          50: '#ebf5ff',
-          100: '#d8f0ff',
-          500: '#1e88e5',
-          600: '#1565c0',
-          700: '#0d47a1',
-          900: '#031735',
+          50: '#eef6fb',
+          100: '#d7ebf6',
+          200: '#b3d7ec',
+          500: '#1f74a3',
+          600: '#185F87',
+          700: '#134c6d',
+          800: '#0f3d58',
+          900: '#0a2b3f',
         },
         cardBlue: {
           bg: '#ebf5ff',
@@ -56,9 +58,9 @@ export default {
         sans: ['Plus Jakarta Sans', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
       },
       boxShadow: {
-        'soft': '0 4px 20px -2px rgba(0, 0, 0, 0.05), 0 2px 6px -1px rgba(0, 0, 0, 0.03)',
-        'card': '0 10px 30px -5px rgba(0, 0, 0, 0.08), 0 4px 12px -2px rgba(0, 0, 0, 0.03)',
-        'floating': '0 10px 25px -5px rgba(21, 101, 192, 0.4)',
+        'soft': '0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04)',
+        'card': '0 4px 12px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04)',
+        'floating': '0 6px 16px -2px rgba(24, 95, 135, 0.28)',
       }
     },
   },

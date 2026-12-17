@@ -15,6 +15,7 @@ import { billingService, formatDuration } from '../services/billing';
 import { gpsService } from '../services/gps';
 import { RouteMap } from '../components/map/RouteMap';
 import { ReportDriverModal } from '../components/common/ReportDriverModal';
+import { PhoneOtpAuthBox } from '../components/common/PhoneOtpAuthBox';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useAuth } from '../context/AuthContext';
 import { resolveDriverPhoto, handleDriverPhotoError } from '../utils/avatar';
@@ -22,14 +23,12 @@ import { resolveDriverPhoto, handleDriverPhotoError } from '../utils/avatar';
 export const BookingDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { user, isLoaded } = useAuth();
+  const { user, isLoaded, isSignedIn } = useAuth();
   const [booking, setBooking] = useState<Booking | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
 
   // Security Access Verification State
   const [isAuthorized, setIsAuthorized] = useState(false);
-  const [verifyPhone, setVerifyPhone] = useState('');
-  const [authError, setAuthError] = useState('');
 
   // End Trip Confirmation Modal State
   const [showEndTripModal, setShowEndTripModal] = useState(false);
@@ -93,29 +92,6 @@ export const BookingDetailPage: React.FC = () => {
       return;
     }
 
-    // 4. Customer verified phone matches booking phone
-    const savedPhone = localStorage.getItem('localdrivers_verified_customer_phone');
-    if (savedPhone) {
-      const savedDigits = savedPhone.replace(/\D/g, '');
-      const bDigits = targetBooking.customerPhone.replace(/\D/g, '');
-      if (savedDigits.length >= 10 && (bDigits.endsWith(savedDigits) || savedDigits.endsWith(bDigits))) {
-        setIsAuthorized(true);
-        return;
-      }
-    }
-
-    // 5. Booking created on this device
-    const rawIds = localStorage.getItem('localdrivers_customer_booking_ids');
-    if (rawIds) {
-      try {
-        const ids = JSON.parse(rawIds);
-        if (Array.isArray(ids) && ids.includes(targetBooking.id)) {
-          setIsAuthorized(true);
-          return;
-        }
-      } catch {}
-    }
-
     setIsAuthorized(false);
   };
 
@@ -139,12 +115,21 @@ export const BookingDetailPage: React.FC = () => {
     };
   }, [id]);
 
-  // Re-evaluate authorization once Firebase Auth finishes hydrating on cold load
+  // Re-evaluate & reload booking once Firebase Auth finishes hydrating or changes
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (isSignedIn) {
+      loadBooking();
+    } else if (booking) {
+      checkAuthorization(booking);
+    }
+  }, [user, isLoaded, isSignedIn]);
+
   useEffect(() => {
     if (booking && isLoaded) {
       checkAuthorization(booking);
     }
-  }, [user, isLoaded, booking]);
+  }, [booking, isLoaded, user]);
 
   // Auto-pass if still pending after 60s (guarded against repeated calls)
   useEffect(() => {
@@ -166,39 +151,19 @@ export const BookingDetailPage: React.FC = () => {
     }
   }, [nowTimestamp, booking]);
 
-  const handleAuthorizePhone = (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError('');
-
-    if (!booking) return;
-
-    const inputDigits = verifyPhone.replace(/\D/g, '');
-    const bookingDigits = booking.customerPhone.replace(/\D/g, '');
-
-    if (!inputDigits || inputDigits.length < 10) {
-      setAuthError('Please enter a valid 10-digit mobile number');
-      return;
-    }
-
-    if (bookingDigits.endsWith(inputDigits) || inputDigits.endsWith(bookingDigits)) {
-      localStorage.setItem('localdrivers_verified_customer_phone', inputDigits);
-      setIsAuthorized(true);
-    } else {
-      setAuthError('Mobile number does not match this booking record');
-    }
-  };
-
-  // Customer End Trip Action
+  // Customer End Trip Action (Passes customer End PIN if allowed; server enforces driver completion)
   const handleEndTripSubmit = async () => {
     if (!booking) return;
     setIsEndingTrip(true);
 
     try {
-      // Capture end GPS location
       const endLocation = await gpsService.captureEventLocation('Trip End');
       const odometerVal = odometerInput.trim() ? Number(odometerInput.trim()) : undefined;
 
-      await bookingsService.completeTripAsync(booking.id, endLocation, 'customer', odometerVal);
+      const res = await bookingsService.completeTripAsync(booking.id, endLocation, 'customer', odometerVal, booking.endOtp);
+      if (!res.success && res.error) {
+        alert(res.error);
+      }
       loadBooking();
     } catch (err) {
       console.error('Failed to complete trip:', err);
@@ -208,13 +173,18 @@ export const BookingDetailPage: React.FC = () => {
     }
   };
 
-  // Customer Dispute Submit
-  const handleDisputeSubmit = (e: React.FormEvent) => {
+  // Customer Dispute Submit (persisted to server DB)
+  const handleDisputeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!booking || !disputeReason.trim()) return;
-    bookingsService.raiseDispute(booking.id, disputeReason.trim());
+    const res = await bookingsService.raiseDisputeAsync(booking.id, disputeReason.trim());
+    if (!res.success && res.error) {
+      alert(res.error);
+      return;
+    }
     setShowDisputeModal(false);
     setDisputeReason('');
+    loadBooking();
   };
 
   // Customer Cancel Booking (PDF Rule 2)
@@ -222,7 +192,10 @@ export const BookingDetailPage: React.FC = () => {
     if (!booking) return;
     setIsCancelling(true);
     try {
-      await bookingsService.cancelBookingAsync(booking.id, cancelReason, 'customer');
+      const res = await bookingsService.cancelBookingAsync(booking.id, cancelReason, 'customer');
+      if (!res.success && res.error) {
+        alert(res.error);
+      }
       setShowCancelModal(false);
       await loadBooking();
     } catch (err: any) {
@@ -232,65 +205,78 @@ export const BookingDetailPage: React.FC = () => {
     }
   };
 
+  const authSnapshot = authService.getAuthState();
+  const hasAnySession = isSignedIn || authSnapshot.isAdminAuthenticated || authSnapshot.isDriverAuthenticated;
+
+  if (!booking && !hasAnySession) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-12">
+        <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 text-center space-y-5">
+          <div className="w-12 h-12 bg-brand-50 text-brand-700 rounded-xl flex items-center justify-center mx-auto border border-brand-100">
+            <Lock className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Verify Mobile Number to View Booking</h1>
+            <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+              Sign in with your booking&apos;s <strong>Mobile Number via SMS OTP</strong> to access Booking <strong className="font-mono text-brand-700">#{id}</strong>.
+            </p>
+          </div>
+          <PhoneOtpAuthBox
+            label="Send OTP"
+            verifyLabel="Verify & Open Booking"
+            onSuccess={() => {
+              loadBooking();
+            }}
+          />
+          <div className="pt-2">
+            <Link to="/bookings" className="text-xs font-bold text-slate-500 hover:text-slate-800">
+              Return to My Bookings
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!booking) {
     return (
       <div className="max-w-3xl mx-auto px-4 py-16 text-center">
         <h2 className="text-xl font-bold text-slate-800">Booking Request Not Found</h2>
-        <p className="text-xs text-slate-500 mt-1 mb-4">Invalid booking identifier.</p>
-        <Link to="/bookings" className="px-4 py-2 bg-brand-600 text-white font-bold text-xs rounded-xl shadow-md">
+        <p className="text-xs text-slate-500 mt-1 mb-4">Invalid booking identifier or insufficient permissions for this session.</p>
+        <Link to="/bookings" className="px-4 py-2 bg-brand-600 text-white font-bold text-xs rounded-xl">
           Back to Bookings
         </Link>
       </div>
     );
   }
 
-  // Security Access Barrier Page
+  // Security Access Barrier Page (Authenticated session belongs to a different phone/user)
   if (!isAuthorized) {
     return (
       <div className="max-w-xl mx-auto px-4 py-12">
-        <div className="bg-white rounded-3xl p-6 sm:p-10 border border-slate-200/80 shadow-2xl text-center space-y-6">
-          <div className="w-14 h-14 bg-red-50 text-red-600 rounded-2xl flex items-center justify-center mx-auto shadow-inner border border-red-100">
-            <Lock className="w-7 h-7" />
+        <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 text-center space-y-5">
+          <div className="w-12 h-12 bg-red-50 text-red-600 rounded-xl flex items-center justify-center mx-auto border border-red-100">
+            <Lock className="w-6 h-6" />
           </div>
 
           <div>
-            <h1 className="text-2xl font-black text-slate-900">Protected Booking Record</h1>
+            <h1 className="text-xl font-bold text-slate-900">Protected Booking Record</h1>
             <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-              To protect customer privacy & route security, enter the <strong>10-digit Customer Mobile Number</strong> associated with Booking <strong className="font-mono text-brand-700">#{booking.id}</strong>.
+              Your current session does not match Booking <strong className="font-mono text-brand-700">#{booking.id}</strong>. Sign in with the customer mobile number associated with this ride via SMS OTP.
             </p>
           </div>
 
-          {authError && (
-            <div className="p-3 bg-red-50 text-red-700 text-xs font-bold rounded-xl border border-red-200">
-              {authError}
-            </div>
-          )}
-
-          <form onSubmit={handleAuthorizePhone} className="space-y-4">
-            <div className="relative">
-              <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <input
-                type="tel"
-                required
-                value={verifyPhone}
-                onChange={e => setVerifyPhone(e.target.value)}
-                placeholder="Enter Customer Mobile Number"
-                className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-brand-500 text-xs font-mono font-bold"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-3.5 bg-brand-600 hover:bg-brand-700 text-white font-black text-xs rounded-xl shadow-lg transition-all flex items-center justify-center gap-2"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              Verify Mobile & View Booking Details
-            </button>
-          </form>
+          <PhoneOtpAuthBox
+            label="Send OTP"
+            verifyLabel="Verify Mobile & View Booking"
+            onSuccess={() => {
+              loadBooking();
+            }}
+          />
 
           <div className="pt-2">
             <Link to="/bookings" className="text-xs font-bold text-slate-500 hover:text-slate-800">
-              Return to My Bookings Hub
+              Return to My Bookings
             </Link>
           </div>
         </div>

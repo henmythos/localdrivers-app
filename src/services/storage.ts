@@ -1,11 +1,5 @@
-/**
- * Cloudflare R2 Storage Service Abstraction
- * 
- * In production:
- * - Client requests a presigned PUT URL from a Vercel Serverless Function (/api/upload/presign).
- * - Client uploads file directly to R2 bucket via presigned URL.
- * - Public CDN URL (https://cdn.localdrivers.in/...) is returned & stored in database.
- */
+import { apiClient } from './apiClient';
+import { authService } from './auth';
 
 export interface StorageUploadResult {
   url: string;
@@ -14,38 +8,51 @@ export interface StorageUploadResult {
   uploadedAt: string;
 }
 
+function blobToDataUrl(file: File | Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read selected file.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to read selected file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export const storageService = {
-  // Simulated R2 document/photo upload for demo mode
+  // Real authenticated upload via /api/upload -> Cloudflare R2
   async uploadFile(
-    file: File | Blob, 
+    file: File | Blob,
     folder: 'driver-photos' | 'driver-documents' | 'verification'
   ): Promise<StorageUploadResult> {
-    // Artificial delay to simulate real cloud storage network latency
-    await new Promise(resolve => setTimeout(resolve, 800));
+    const dataUrl = await blobToDataUrl(file);
+    const headers = await authService.getActorAuthHeaders();
+    const res = await apiClient.post<{
+      success: boolean;
+      url?: string;
+      key?: string;
+      bucket?: string;
+      uploadedAt?: string;
+      error?: string;
+    }>(
+      '/api/upload',
+      { dataUrl, folder },
+      { headers, fallbackErrorMessage: 'Document upload failed. Please try again.' }
+    );
 
-    const fileExtension = file.type.split('/')[1] || 'jpg';
-    const timestamp = Date.now();
-    const key = `${folder}/${timestamp}-${Math.random().toString(36).substring(7)}.${fileExtension}`;
-
-    // For demo mode, create an object URL or return realistic unsplash/placeholder CDN URL
-    let demoUrl = '';
-    if (file instanceof File && file.type.startsWith('image/')) {
-      demoUrl = URL.createObjectURL(file);
-    } else {
-      demoUrl = 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&q=80&w=400';
+    if (res.success && res.data?.url) {
+      return {
+        url: res.data.url,
+        key: res.data.key || `${folder}/${Date.now()}.jpg`,
+        bucket: res.data.bucket || 'localdrivers',
+        uploadedAt: res.data.uploadedAt || new Date().toISOString(),
+      };
     }
 
-    return {
-      url: demoUrl,
-      key,
-      bucket: process.env.R2_BUCKET_NAME || 'localdrivers',
-      uploadedAt: new Date().toISOString(),
-    };
+    throw new Error(res.error || res.data?.error || 'Failed to upload document to storage.');
   },
-
-  // Generates public R2 URL for documents & photos
-  getStorageUrl(key: string): string {
-    const publicUrl = process.env.VITE_R2_PUBLIC_URL || 'https://pub-e6716545434140d796808e125fc8dc7d.r2.dev';
-    return `${publicUrl}/${key}`;
-  }
 };

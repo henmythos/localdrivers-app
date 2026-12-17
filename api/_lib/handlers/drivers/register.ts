@@ -1,6 +1,6 @@
 import { initDb } from '../../db.js';
 import { uploadFileBuffer, parseDataUrl } from '../../storage.js';
-import { hashPassword, verifyFirebasePhoneToken, extractBearerOrBodyToken } from '../../auth.js';
+import { hashPassword, verifyAdminAuth, verifyFirebasePhoneToken, extractBearerOrBodyToken } from '../../auth.js';
 
 function generateDriverCode(): string {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -43,7 +43,6 @@ export default async function handler(req: any, res: any) {
       phone,
       email,
       password,
-      clerkToken,
       area = 'Hyderabad',
       city = 'Hyderabad',
       experienceYears = 1,
@@ -55,11 +54,20 @@ export default async function handler(req: any, res: any) {
       photo = '',
     } = body;
 
-    // 0. Firebase Mobile OTP Token Verification (authoritative mobile number; never trust client phone)
+    // 0. Require Admin JWT OR verified Firebase Mobile OTP Token (authoritative mobile number; never trust client phone)
     let verifiedPhone10 = '';
     let verifiedFirebaseUid = '';
+    const isAdminCaller = verifyAdminAuth(req);
     const authToken = extractBearerOrBodyToken(req, body);
-    if (authToken) {
+
+    if (!isAdminCaller) {
+      if (!authToken) {
+        return res.status(401).json({
+          success: false,
+          error: 'Mobile OTP verification is required to submit driver partner onboarding.',
+          requestId: reqId,
+        });
+      }
       const phoneCheck = await verifyFirebasePhoneToken(req, body);
       if (!phoneCheck.ok) {
         return res.status(401).json({

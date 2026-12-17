@@ -10,25 +10,17 @@ export const AdminCustomersPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
 
-  const fallbackCustomers: CustomerProfile[] = [
-    { id: 'cust-1', name: 'Priya Sharma', email: 'priya.sharma@gmail.com', phone: '9988776655', city: 'Hyderabad', totalBookings: 4, totalSpent: 1800, joined: '2026-02-10' },
-    { id: 'cust-2', name: 'Karan Kapoor', email: 'karan.k@gmail.com', phone: '9811223344', city: 'Hyderabad', totalBookings: 8, totalSpent: 4200, joined: '2026-01-14' },
-    { id: 'cust-3', name: 'Venkat Rao', email: 'venkat.rao@gmail.com', phone: '9440112233', city: 'Hyderabad', totalBookings: 12, totalSpent: 6400, joined: '2025-11-20' },
-    { id: 'cust-4', name: 'Dr. Srinivas', email: 'srinivas.doc@gmail.com', phone: '9876011223', city: 'Hyderabad', totalBookings: 6, totalSpent: 3100, joined: '2025-12-05' },
-    { id: 'cust-5', name: 'Ananya Roy', email: 'ananya.roy@gmail.com', phone: '9123456789', city: 'Hyderabad', totalBookings: 3, totalSpent: 1200, joined: '2026-03-01' },
-  ];
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadCustomers = async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const data = await customerService.getAdminCustomersAsync();
-      if (data && data.length > 0) {
-        setCustomers(data);
-      } else {
-        setCustomers(fallbackCustomers);
-      }
+      setCustomers(Array.isArray(data) ? data : []);
     } catch {
-      setCustomers(fallbackCustomers);
+      setCustomers([]);
+      setLoadError('Could not load live customer records from server.');
     } finally {
       setIsLoading(false);
     }
@@ -77,6 +69,12 @@ export const AdminCustomersPage: React.FC = () => {
           <span>Refresh</span>
         </button>
       </div>
+
+      {loadError && (
+        <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-bold text-red-700">
+          {loadError}
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
@@ -139,10 +137,16 @@ export const AdminCustomersPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.length === 0 ? (
+              {isLoading && customers.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-slate-400">
-                    No customers found matching "{searchQuery}"
+                    Loading live customer records...
+                  </td>
+                </tr>
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="p-8 text-center text-slate-400">
+                    {searchQuery ? `No customers found matching "${searchQuery}"` : 'No registered customer records yet.'}
                   </td>
                 </tr>
               ) : (

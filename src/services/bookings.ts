@@ -2,24 +2,15 @@ import { dbService } from './database';
 import { Booking, BookingStatus, GeoLocation, AdminPricingConfig } from '../types';
 import { apiClient } from './apiClient';
 import { authService } from './auth';
-import { auth } from './firebase';
 
 const MY_BOOKINGS_STORAGE_KEY = 'localdrivers_customer_booking_ids';
 
 async function getOptionalCustomerAuthHeaders(): Promise<Record<string, string>> {
-  const adminHeaders = authService.getAdminAuthHeaders();
-  if (adminHeaders && Object.keys(adminHeaders).length > 0) {
-    return adminHeaders;
-  }
-  try {
-    const idToken = await auth?.currentUser?.getIdToken?.();
-    if (idToken) {
-      return { Authorization: `Bearer ${idToken}` };
-    }
-  } catch {
-    // Fallback gracefully
-  }
-  return {};
+  return authService.getActorAuthHeaders('customer');
+}
+
+async function getActorHeaders(preferredRole?: 'admin' | 'driver' | 'customer'): Promise<Record<string, string>> {
+  return authService.getActorAuthHeaders(preferredRole);
 }
 
 // Parse ISO-8601 or SQLite 'YYYY-MM-DD HH:MM:SS' (UTC) timestamps accurately across all timezones
@@ -69,10 +60,11 @@ export const bookingsService = {
 
   // Get booking details by ID from server with fallback to local cache
   async getBookingByIdAsync(id: string): Promise<Booking | null> {
+    const headers = await getActorHeaders();
     const res = await apiClient.get<{ booking?: Booking; bookings?: Booking[] }>(
       `/api/bookings?id=${encodeURIComponent(id)}`,
       {
-        headers: authService.getAdminAuthHeaders(),
+        headers,
         fallbackErrorMessage: 'Unable to retrieve booking details from server.',
       }
     );
@@ -132,14 +124,16 @@ export const bookingsService = {
     return this.getBookingsByCustomerPhone(phone);
   },
 
-  // Fetch customer bookings live from server by Google email
+  // Fetch customer bookings live from server by email
   async getBookingsByCustomerEmailAsync(email: string): Promise<Booking[]> {
     if (!email || !email.trim()) return [];
     const cleanEmail = email.trim().toLowerCase();
+    const headers = await getOptionalCustomerAuthHeaders();
 
     const res = await apiClient.get<{ bookings: Booking[] }>(
       `/api/bookings?email=${encodeURIComponent(cleanEmail)}`,
       {
+        headers,
         fallbackErrorMessage: 'Unable to retrieve customer bookings by email.',
       }
     );
@@ -188,9 +182,11 @@ export const bookingsService = {
 
   // Fetch driver bookings live from server
   async getDriverBookingsAsync(driverId: string): Promise<Booking[]> {
+    const headers = await getActorHeaders('driver');
     const res = await apiClient.get<{ bookings: Booking[] }>(
       `/api/bookings?driverId=${encodeURIComponent(driverId)}`,
       {
+        headers,
         fallbackErrorMessage: 'Unable to retrieve live bookings for driver.',
       }
     );
@@ -208,10 +204,11 @@ export const bookingsService = {
 
   // Driver Accept Booking (Persists to Server)
   async acceptBookingAsync(id: string): Promise<{ success: boolean; error?: string }> {
+    const headers = await getActorHeaders('driver');
     const res = await apiClient.post<{ success: boolean; error?: string }>(
       '/api/bookings',
       { action: 'accept', bookingId: id },
-      { fallbackErrorMessage: 'Failed to accept booking on server.' }
+      { headers, fallbackErrorMessage: 'Failed to accept booking on server.' }
     );
     if (res.success && res.data?.success) {
       dbService.updateBookingStatus(id, 'Accepted');
@@ -222,10 +219,11 @@ export const bookingsService = {
 
   // Driver Pass / Reject Booking to next online driver (Persists to Server with structured reason)
   async passToNextDriverAsync(id: string, reason?: string): Promise<{ success: boolean; reassigned?: boolean; status?: string; error?: string }> {
+    const headers = await getActorHeaders();
     const res = await apiClient.post<{ success: boolean; reassigned?: boolean; status?: string; error?: string }>(
       '/api/bookings',
       { action: 'pass', bookingId: id, reason: reason || 'Driver passed booking request' },
-      { fallbackErrorMessage: 'Failed to pass booking on server.' }
+      { headers, fallbackErrorMessage: 'Failed to pass booking on server.' }
     );
     if (res.success && res.data?.status === 'Cancelled') {
       dbService.updateBookingStatus(id, 'Cancelled');
@@ -317,6 +315,7 @@ export const bookingsService = {
     odometerStartKm?: number,
     otp?: string
   ): Promise<{ success: boolean; booking?: Booking; error?: string }> {
+    const headers = await getActorHeaders('driver');
     const res = await apiClient.post<{ success: boolean; bookingId: string; tripStartTime: string; status: string; endOtp?: string; error?: string }>(
       '/api/bookings',
       {
@@ -328,19 +327,20 @@ export const bookingsService = {
         pickupOtp: otp,
       },
       {
+        headers,
         fallbackErrorMessage: 'Failed to start trip on server. Please check your connection.',
       }
     );
 
-    const localBooking = dbService.startTrip(id, location, odometerStartKm);
     if (res.success && res.data?.success) {
+      const localBooking = dbService.startTrip(id, location, odometerStartKm);
       if (res.data.endOtp) {
         dbService.updateBooking(id, { endOtp: res.data.endOtp });
       }
       return { success: true, booking: localBooking };
     }
 
-    return { success: false, booking: localBooking, error: res.error || res.data?.error };
+    return { success: false, error: res.error || res.data?.error };
   },
 
   startTrip(id: string, location?: GeoLocation, odometerStartKm?: number, otp?: string): Booking | undefined {
@@ -357,6 +357,7 @@ export const bookingsService = {
     odometerEndKm?: number,
     endOtp?: string
   ): Promise<{ success: boolean; booking?: Booking; finalFare?: number; commissionFee?: number; error?: string }> {
+    const headers = await getActorHeaders('driver');
     const res = await apiClient.post<{
       success: boolean;
       bookingId: string;
@@ -377,12 +378,13 @@ export const bookingsService = {
         endPin: endOtp,
       },
       {
+        headers,
         fallbackErrorMessage: 'Failed to complete trip on server. Please check your connection.',
       }
     );
 
-    const localBooking = dbService.completeTrip(id, location, completedBy, odometerEndKm);
     if (res.success && res.data?.success) {
+      const localBooking = dbService.completeTrip(id, location, completedBy, odometerEndKm);
       if (res.data.finalFare != null) {
         dbService.updateBooking(id, {
           finalFare: res.data.finalFare,
@@ -397,15 +399,16 @@ export const bookingsService = {
       };
     }
 
-    return { success: false, booking: localBooking, error: res.error || res.data?.error };
+    return { success: false, error: res.error || res.data?.error };
   },
 
   // Confirm Cash Received (Unified shared state: customer & driver see same bill -> driver confirms cash received)
   async confirmCashAsync(id: string): Promise<{ success: boolean; error?: string }> {
+    const headers = await getActorHeaders('driver');
     const res = await apiClient.post<{ success: boolean; error?: string }>(
       '/api/bookings',
       { action: 'confirm_cash', bookingId: id },
-      { fallbackErrorMessage: 'Failed to confirm cash receipt on server.' }
+      { headers, fallbackErrorMessage: 'Failed to confirm cash receipt on server.' }
     );
 
     if (res.success && res.data?.success) {
@@ -439,6 +442,7 @@ export const bookingsService = {
     cancelledBy: 'customer' | 'driver' | 'admin' = 'customer',
     details?: string
   ): Promise<{ success: boolean; error?: string }> {
+    const headers = await getActorHeaders(cancelledBy === 'driver' ? 'driver' : cancelledBy === 'admin' ? 'admin' : 'customer');
     const res = await apiClient.post<{ success: boolean; error?: string }>(
       '/api/bookings',
       {
@@ -448,7 +452,7 @@ export const bookingsService = {
         cancelledBy,
         details,
       },
-      { fallbackErrorMessage: 'Failed to cancel booking on server.' }
+      { headers, fallbackErrorMessage: 'Failed to cancel booking on server.' }
     );
     if (res.success && res.data?.success) {
       dbService.updateBooking(id, {
@@ -462,19 +466,74 @@ export const bookingsService = {
     return { success: false, error: res.error || res.data?.error };
   },
 
-  // Raise dispute
+  // Raise dispute (persisted to server DB)
+  async raiseDisputeAsync(id: string, reason: string): Promise<{ success: boolean; booking?: Booking; error?: string }> {
+    const headers = await getActorHeaders();
+    const res = await apiClient.post<{ success: boolean; disputeFlag?: boolean; disputeReason?: string; error?: string }>(
+      '/api/bookings',
+      { action: 'raise_dispute', bookingId: id, reason },
+      { headers, fallbackErrorMessage: 'Failed to submit billing dispute.' }
+    );
+    if (res.success && res.data?.success) {
+      const local = dbService.raiseTripDispute(id, reason);
+      return { success: true, booking: local };
+    }
+    return { success: false, error: res.error || res.data?.error };
+  },
+
   raiseDispute(id: string, reason: string): Booking | undefined {
+    this.raiseDisputeAsync(id, reason).catch(console.error);
     return dbService.raiseTripDispute(id, reason);
   },
 
-  // Admin manual correction with audit record
+  // Admin manual correction with audit record (persisted to server DB)
+  async adminCorrectTripAsync(
+    id: string,
+    changes: Partial<Booking>,
+    adminEmail: string,
+    reason: string
+  ): Promise<{ success: boolean; booking?: Booking; error?: string }> {
+    const res = await apiClient.post<{
+      success: boolean;
+      status?: BookingStatus;
+      finalFare?: number;
+      commissionFee?: number;
+      error?: string;
+    }>(
+      '/api/bookings',
+      { action: 'admin_correct', bookingId: id, changes, reason },
+      {
+        headers: authService.getAdminAuthHeaders(),
+        fallbackErrorMessage: 'Failed to save administrative correction.',
+      }
+    );
+    if (res.success && res.data?.success) {
+      const local = dbService.adminCorrectTrip(id, changes, adminEmail, reason);
+      return { success: true, booking: local };
+    }
+    return { success: false, error: res.error || res.data?.error };
+  },
+
   adminCorrectTrip(
     id: string,
     changes: Partial<Booking>,
     adminEmail: string,
     reason: string
   ): Booking | undefined {
+    this.adminCorrectTripAsync(id, changes, adminEmail, reason).catch(console.error);
     return dbService.adminCorrectTrip(id, changes, adminEmail, reason);
+  },
+
+  async adminReassignBookingAsync(id: string, newDriverId: string): Promise<{ success: boolean; error?: string }> {
+    const res = await apiClient.post<{ success: boolean; error?: string }>(
+      '/api/bookings',
+      { action: 'admin_reassign', bookingId: id, newDriverId },
+      {
+        headers: authService.getAdminAuthHeaders(),
+        fallbackErrorMessage: 'Failed to reassign booking on server.',
+      }
+    );
+    return { success: Boolean(res.success && res.data?.success), error: res.error || res.data?.error };
   },
 
   // Driver rejects/passes or 20s timeout passes to next online driver

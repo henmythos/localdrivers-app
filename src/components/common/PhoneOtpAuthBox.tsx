@@ -51,6 +51,10 @@ export const PhoneOtpAuthBox: React.FC<PhoneOtpAuthBoxProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
+  const activeCountry = COUNTRY_CODES.find((c) => c.code === countryCode) || COUNTRY_CODES[0];
+  const cleanDigits = phoneInput.replace(/\D/g, '');
+  const fullE164 = `${countryCode}${cleanDigits}`;
+
   useEffect(() => {
     if (resendSeconds <= 0) return;
     const t = setTimeout(() => setResendSeconds((s) => Math.max(0, s - 1)), 1000);
@@ -58,18 +62,21 @@ export const PhoneOtpAuthBox: React.FC<PhoneOtpAuthBoxProps> = ({
   }, [resendSeconds]);
 
   useEffect(() => {
-    if (step === 'otp' && awaitingAutoCompleteRef.current && isSignedIn && user && !completedRef.current) {
+    if (
+      step === 'otp' &&
+      awaitingAutoCompleteRef.current &&
+      isSignedIn &&
+      user &&
+      user.phoneDigits10 === cleanDigits.slice(-10) &&
+      !completedRef.current
+    ) {
       completedRef.current = true;
       setInfoMsg('Mobile number verified automatically!');
       handleCompleteAuth(user).catch(() => {
         completedRef.current = false;
       });
     }
-  }, [step, isSignedIn, user]);
-
-  const activeCountry = COUNTRY_CODES.find((c) => c.code === countryCode) || COUNTRY_CODES[0];
-  const cleanDigits = phoneInput.replace(/\D/g, '');
-  const fullE164 = `${countryCode}${cleanDigits}`;
+  }, [step, isSignedIn, user, cleanDigits]);
 
   const handleCompleteAuth = async (loggedUser: AuthUser, explicitToken?: string | null) => {
     completedRef.current = true;
@@ -189,7 +196,7 @@ export const PhoneOtpAuthBox: React.FC<PhoneOtpAuthBoxProps> = ({
             disabled={isSending || cleanDigits.length < activeCountry.minLen}
             className={
               className ||
-              'w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-2xl text-xs flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer disabled:opacity-60'
+              'w-full py-3.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60'
             }
           >
             {isSending ? (

@@ -72,12 +72,7 @@ export const AdminBookingsPage: React.FC = () => {
           : `No other online driver available; booking ${bookingId} was cancelled.`
       );
     } else {
-      const updated = bookingsService.passToNextDriver(bookingId);
-      setActionMsg(
-        updated
-          ? `Booking ${bookingId} re-assigned to ${updated.driverName} (#${updated.driverCode}).`
-          : `Could not reassign booking ${bookingId}: ${res.error || 'No online drivers available'}`
-      );
+      setActionMsg(`Could not reassign booking ${bookingId}: ${res.error || 'No online drivers available'}`);
     }
     setTimeout(() => setActionMsg(null), 4000);
     await load();
@@ -87,7 +82,8 @@ export const AdminBookingsPage: React.FC = () => {
     if (status === 'Cancelled') {
       await bookingsService.cancelBookingAsync(bookingId, 'Cancelled by administrator', 'admin');
     } else {
-      bookingsService.updateStatus(bookingId, status);
+      const adminEmail = authService.getAuthState().adminEmail || 'Admin';
+      await bookingsService.adminCorrectTripAsync(bookingId, { status }, adminEmail, `Admin status update to ${status}`);
     }
     setActionMsg(`Booking ${bookingId} marked as ${status}.`);
     setTimeout(() => setActionMsg(null), 4000);
@@ -105,8 +101,8 @@ export const AdminBookingsPage: React.FC = () => {
     setCorrectionError(null);
   };
 
-  // Submit administrative correction
-  const handleSaveCorrection = (e: React.FormEvent) => {
+  // Submit administrative correction (persisted to server DB)
+  const handleSaveCorrection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!correctingBooking) return;
 
@@ -126,21 +122,23 @@ export const AdminBookingsPage: React.FC = () => {
       disputeFlag: correctionStatus === 'Disputed',
     };
 
-    const updated = bookingsService.adminCorrectTrip(
+    const res = await bookingsService.adminCorrectTripAsync(
       correctingBooking.id,
       changes,
       adminEmail,
       correctionReason.trim()
     );
 
-    if (updated) {
+    if (res.success) {
       setActionMsg(`Administrative correction saved for booking ${correctingBooking.id}.`);
       setTimeout(() => setActionMsg(null), 4000);
       setCorrectingBooking(null);
-      if (inspectingBooking && inspectingBooking.id === correctingBooking.id) {
-        setInspectingBooking(updated);
+      if (inspectingBooking && inspectingBooking.id === correctingBooking.id && res.booking) {
+        setInspectingBooking(res.booking);
       }
-      load();
+      await load();
+    } else {
+      setCorrectionError(res.error || 'Failed to persist administrative correction to server.');
     }
   };
 

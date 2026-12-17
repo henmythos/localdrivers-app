@@ -1,6 +1,9 @@
+import { Capacitor } from '@capacitor/core';
 import { dbService } from './database';
 import { Driver } from '../types';
 import { apiClient } from './apiClient';
+import { auth } from './firebase';
+import { nativeAuth } from './nativeAuth';
 
 export interface AuthState {
   isDriverAuthenticated: boolean;
@@ -56,6 +59,59 @@ export const authService = {
       headers['Authorization'] = `Bearer ${token}`;
     }
     return headers;
+  },
+
+  // Authoritative Driver API Authorization header (returns {} if no token)
+  getDriverAuthHeaders(): Record<string, string> {
+    const token = localStorage.getItem('localdrivers_driver_token') || '';
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  },
+
+  // Authoritative Firebase ID Token across Web JS SDK and Android Capacitor Native Plugin
+  async getFirebaseTokenAsync(forceRefresh = false): Promise<string | null> {
+    try {
+      if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
+        const session = await nativeAuth.getCurrentPhoneSession(forceRefresh);
+        if (session?.signedIn && session.idToken) {
+          return session.idToken;
+        }
+      }
+    } catch {}
+    try {
+      const idToken = await auth?.currentUser?.getIdToken?.(forceRefresh);
+      if (idToken) return idToken;
+    } catch {}
+    return null;
+  },
+
+  // Best-effort Authorization Bearer header for the current actor
+  async getActorAuthHeaders(preferredRole?: 'admin' | 'driver' | 'customer'): Promise<Record<string, string>> {
+    const adminToken = localStorage.getItem(ADMIN_TOKEN_KEY) || '';
+    const driverToken = localStorage.getItem('localdrivers_driver_token') || '';
+
+    if (preferredRole === 'admin') {
+      return adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+    }
+    if (preferredRole === 'driver') {
+      if (driverToken) return { Authorization: `Bearer ${driverToken}` };
+      const fbToken = await this.getFirebaseTokenAsync();
+      if (fbToken) return { Authorization: `Bearer ${fbToken}` };
+      return adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+    }
+    if (preferredRole === 'customer') {
+      const fbToken = await this.getFirebaseTokenAsync();
+      if (fbToken) return { Authorization: `Bearer ${fbToken}` };
+      return adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+    }
+
+    // Generic fallback priority
+    if (driverToken && localStorage.getItem(DRIVER_AUTH_KEY)) {
+      return { Authorization: `Bearer ${driverToken}` };
+    }
+    const fbToken = await this.getFirebaseTokenAsync();
+    if (fbToken) return { Authorization: `Bearer ${fbToken}` };
+    if (adminToken) return { Authorization: `Bearer ${adminToken}` };
+    return {};
   },
 
   // Driver Login: calls live API, verifies credentials, saves session & updates state

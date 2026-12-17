@@ -21,7 +21,9 @@ export const DriverProfilePage: React.FC = () => {
   const [experienceYears, setExperienceYears] = useState(0);
   const [description, setDescription] = useState('');
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     const state = authService.getAuthState();
@@ -36,37 +38,57 @@ export const DriverProfilePage: React.FC = () => {
     setArea(current.area);
     setExperienceYears(current.experienceYears);
     setDescription(current.description);
+
+    driversService.getDriverByIdAsync(state.driver.id).then(fresh => {
+      if (fresh) {
+        setDriver(fresh);
+        setName(fresh.name);
+        setPhone(fresh.phone);
+        setArea(fresh.area);
+        setExperienceYears(fresh.experienceYears);
+        setDescription(fresh.description);
+      }
+    }).catch(() => {});
   }, []);
 
   if (!driver) return null;
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const updated = driversService.updateProfile(driver.id, {
-      name,
-      phone,
-      area,
-      experienceYears,
-      description,
-    });
-    if (updated) {
-      setDriver(updated);
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 3000);
+    setIsSavingProfile(true);
+    setSaveError(null);
+    try {
+      const res = await driversService.updateProfileAsync(driver.id, {
+        name: name.trim(),
+        area: area.trim(),
+        livingArea: area.trim(),
+        experienceYears,
+        description: description.trim(),
+      });
+      if (res.success && res.driver) {
+        setDriver(res.driver);
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 3000);
+      } else {
+        setSaveError(res.error || 'Could not save profile changes to server.');
+      }
+    } finally {
+      setIsSavingProfile(false);
     }
   };
 
-  // Simulate Cloudflare R2 Upload
+  // Upload document to Cloudflare R2 and persist reference in driver record
   const handleDocumentUpload = async (docType: DocumentItem['type'], file: File) => {
     setUploadingDocType(docType);
+    setSaveError(null);
     try {
       const res = await storageService.uploadFile(file, 'driver-documents');
-      
+
       const updatedDocs = driver.documents.map(doc => {
         if (doc.type === docType) {
           return {
             ...doc,
-            status: 'Verified' as const,
+            status: 'Under Review' as const,
             url: res.url,
             uploadedAt: new Date().toISOString().split('T')[0],
           };
@@ -74,10 +96,19 @@ export const DriverProfilePage: React.FC = () => {
         return doc;
       });
 
-      const updated = driversService.updateProfile(driver.id, { documents: updatedDocs });
-      if (updated) setDriver(updated);
-    } catch (err) {
-      console.error(err);
+      const persistRes = await driversService.updateProfileAsync(driver.id, {
+        documents: updatedDocs,
+        documentUpdate: { type: docType, url: res.url },
+      });
+      if (persistRes.success && persistRes.driver) {
+        setDriver(persistRes.driver);
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 3000);
+      } else {
+        setSaveError(persistRes.error || 'Uploaded file, but failed saving document status.');
+      }
+    } catch (err: any) {
+      setSaveError(err?.message || 'Document upload failed.');
     } finally {
       setUploadingDocType(null);
     }
@@ -93,10 +124,17 @@ export const DriverProfilePage: React.FC = () => {
         </p>
       </div>
 
+      {saveError && (
+        <div className="mb-6 p-4 bg-red-50 text-red-700 text-xs font-bold rounded-xl border border-red-200 flex items-center gap-2">
+          <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
+          <span>{saveError}</span>
+        </div>
+      )}
+
       {saveSuccess && (
-        <div className="mb-6 p-4 bg-emerald-50 text-emerald-800 text-xs font-bold rounded-2xl border border-emerald-200 flex items-center gap-2">
+        <div className="mb-6 p-4 bg-emerald-50 text-emerald-800 text-xs font-bold rounded-xl border border-emerald-200 flex items-center gap-2">
           <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-          Profile updated successfully!
+          Profile saved to server!
         </div>
       )}
 
@@ -142,12 +180,12 @@ export const DriverProfilePage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Phone Number</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Verified Mobile Number</label>
               <input
                 type="text"
+                readOnly
                 value={phone}
-                onChange={e => setPhone(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-medium"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono font-semibold text-slate-600 cursor-not-allowed"
               />
             </div>
 
@@ -185,22 +223,23 @@ export const DriverProfilePage: React.FC = () => {
           <div className="pt-2 flex justify-end">
             <button
               type="submit"
-              className="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs rounded-xl shadow-md transition-colors flex items-center gap-1.5"
+              disabled={isSavingProfile}
+              className="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs rounded-xl transition-colors flex items-center gap-1.5 disabled:opacity-60"
             >
               <Save className="w-4 h-4" />
-              Save Changes
+              <span>{isSavingProfile ? 'Saving...' : 'Save Changes'}</span>
             </button>
           </div>
         </form>
       </div>
 
-      {/* DOCUMENT VERIFICATION SECTION (Cloudflare R2 Storage Simulation) */}
-      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-soft">
+      {/* DOCUMENT VERIFICATION SECTION */}
+      <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200">
         <div className="flex items-center justify-between mb-4">
           <div>
-            <h3 className="font-extrabold text-slate-900 text-lg">Verification Documents</h3>
+            <h3 className="font-bold text-slate-900 text-lg">Verification Documents</h3>
             <p className="text-xs text-slate-500">
-              Cloudflare R2 Bucket Upload Architecture (<code className="text-brand-600 bg-brand-50 px-1 py-0.5 rounded">localdrivers-media</code>)
+              Re-uploaded documents enter Admin verification review automatically.
             </p>
           </div>
           <Cloud className="w-6 h-6 text-brand-600" />

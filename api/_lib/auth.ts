@@ -16,8 +16,7 @@ export function getAuthSecret(): string {
   const secret =
     cleanEnvValue(process.env.ADMIN_JWT_SECRET) ||
     cleanEnvValue(process.env.AUTH_SECRET) ||
-    cleanEnvValue(process.env.JWT_SECRET) ||
-    cleanEnvValue(process.env.CLERK_SECRET_KEY);
+    cleanEnvValue(process.env.JWT_SECRET);
 
   if (!secret || secret.length < 32) {
     return '';
@@ -282,7 +281,7 @@ export function extractBearerOrBodyToken(req: any, body?: any): string {
     if (bearer) return bearer;
   }
   if (body && typeof body === 'object') {
-    const candidate = body.idToken || body.firebaseToken || body.clerkToken;
+    const candidate = body.idToken || body.firebaseToken;
     if (candidate && typeof candidate === 'string' && candidate.trim()) {
       return candidate.trim();
     }
@@ -346,5 +345,43 @@ export async function verifyCustomerOrAdminAuth(req: any, body?: any): Promise<C
   }
 
   return { ok: true, mode: 'firebase', identity: phoneCheck.identity };
+}
+
+export type RequestActor =
+  | { role: 'admin' }
+  | { role: 'driver'; driverId: string; phoneDigits10: string }
+  | { role: 'customer'; uid: string; phoneDigits10: string; phoneNumber: string; email?: string }
+  | { role: 'anonymous' };
+
+/**
+ * Resolves the verified caller role from Authorization Bearer token or Firebase token body.
+ * Priority: Admin JWT -> Driver JWT -> Firebase Phone Auth ID Token -> anonymous.
+ */
+export async function resolveRequestActor(req: any, body?: any): Promise<RequestActor> {
+  if (verifyAdminAuth(req)) {
+    return { role: 'admin' };
+  }
+
+  const driverAuth = verifyDriverAuth(req);
+  if (driverAuth && driverAuth.sub) {
+    return {
+      role: 'driver',
+      driverId: String(driverAuth.sub),
+      phoneDigits10: normalizePhone10(driverAuth.phone || ''),
+    };
+  }
+
+  const phoneCheck = await verifyFirebasePhoneToken(req, body);
+  if (phoneCheck.ok) {
+    return {
+      role: 'customer',
+      uid: phoneCheck.identity.uid,
+      phoneDigits10: phoneCheck.identity.phoneDigits10,
+      phoneNumber: phoneCheck.identity.phoneNumber,
+      email: phoneCheck.identity.email,
+    };
+  }
+
+  return { role: 'anonymous' };
 }
 

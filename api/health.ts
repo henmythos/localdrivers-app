@@ -1,5 +1,5 @@
 import { initDb, getTursoUrl, getTursoToken } from './_lib/db.js';
-import { isR2Configured, getR2Config } from './_lib/storage.js';
+import { isR2Configured } from './_lib/storage.js';
 
 export default async function handler(req: any, res: any) {
   const reqId = `hlth-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -31,7 +31,6 @@ export default async function handler(req: any, res: any) {
   }
 
   const r2Configured = isR2Configured();
-  const r2Config = getR2Config();
 
   const isHealthy = dbStatus === 'CONNECTED';
   const totalLatencyMs = Date.now() - startTime;
@@ -47,13 +46,10 @@ export default async function handler(req: any, res: any) {
       driverCount,
       urlConfigured: !!getTursoUrl(),
       tokenConfigured: !!getTursoToken(),
-      tursoHost: getTursoUrl() ? (new URL(getTursoUrl().replace('libsql://', 'https://'))).hostname : null,
       error: dbError,
     },
     storage: {
       status: r2Configured ? 'CONFIGURED' : 'DEV_PUBLIC_FALLBACK',
-      bucket: r2Config.bucketName,
-      publicUrl: r2Config.publicUrl,
     },
     environment: {
       platform: process.env.VERCEL ? 'VERCEL_SERVERLESS' : 'NODEJS_LOCAL',

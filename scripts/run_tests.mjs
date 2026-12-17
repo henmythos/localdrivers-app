@@ -76,9 +76,12 @@ async function main() {
   process.env.ADMIN_JWT_SECRET = TEST_JWT_SECRET;
 
   let adminToken = '';
+  let driverSessionToken = '';
   let registeredDriverId = '';
   let rejectDriverId = '';
   let bookingId = '';
+  let firstBookingPickupOtp = '';
+  let firstBookingEndOtp = '';
 
   // 1. Health check
   try {
@@ -469,7 +472,7 @@ async function main() {
     const handler = await loadHandler('api/drivers/register.ts');
     const req = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: {
         name: 'Suresh Reddy',
         phone: testPhone,
@@ -510,7 +513,7 @@ async function main() {
     const handler = await loadHandler('api/drivers/register.ts');
     const req = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: {
         name: 'Suresh Reddy (Updated)',
         phone: testPhone,
@@ -605,6 +608,7 @@ async function main() {
     const res = createMockRes();
     await handler(req, res);
     if (res.statusCode === 200 && res.body?.success && res.body?.token) {
+      driverSessionToken = res.body.token;
       console.log(`[PASS] 22. Driver Login after Approval: Succeeded, driver session token issued.`);
       passed++;
     } else {
@@ -638,7 +642,7 @@ async function main() {
     const regHandler = await loadHandler('api/drivers/register.ts');
     const regReq = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: { name: 'Incomplete Candidate', phone: rejectPhone }
     };
     const regRes = createMockRes();
@@ -732,7 +736,7 @@ async function main() {
     const handler = await loadHandler('api/drivers/index.ts');
     const req = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${driverSessionToken}` },
       body: { driverId: registeredDriverId, isOnline: false }
     };
     const res = createMockRes();
@@ -771,7 +775,7 @@ async function main() {
     const handler = await loadHandler('api/drivers/index.ts');
     const req = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${driverSessionToken}` },
       body: { driverId: registeredDriverId, isOnline: true }
     };
     const res = createMockRes();
@@ -792,7 +796,7 @@ async function main() {
     const handler = await loadHandler('api/bookings.ts');
     const req = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: {
         driverId: registeredDriverId,
         customerName: 'Anil Kumar',
@@ -810,6 +814,8 @@ async function main() {
     await handler(req, res);
     if (res.statusCode === 201 && res.body?.success && res.body?.booking?.id) {
       bookingId = res.body.booking.id;
+      firstBookingPickupOtp = res.body.booking.pickupOtp;
+      firstBookingEndOtp = res.body.booking.endOtp;
       console.log(`[PASS] 31. Atomic Booking: Successfully created booking ${bookingId} and assigned driver.`);
       passed++;
     } else {
@@ -825,7 +831,7 @@ async function main() {
     const handler = await loadHandler('api/bookings.ts');
     const req = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: {
         driverId: registeredDriverId,
         customerName: 'Second Customer',
@@ -856,11 +862,12 @@ async function main() {
     const handler = await loadHandler('api/bookings.ts');
     const req = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${driverSessionToken}` },
       body: {
         action: 'start',
         bookingId: bookingId,
         driverId: registeredDriverId,
+        pickupOtp: firstBookingPickupOtp,
         location: { latitude: 17.4319, longitude: 78.4073 }
       }
     };
@@ -900,12 +907,13 @@ async function main() {
     const handler = await loadHandler('api/bookings.ts');
     const req = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${driverSessionToken}` },
       body: {
         action: 'complete',
         bookingId: bookingId,
+        endOtp: firstBookingEndOtp,
         location: { latitude: 17.4356, longitude: 78.3869 },
-        completedBy: 'customer'
+        completedBy: 'driver'
       }
     };
     const res = createMockRes();
@@ -962,7 +970,7 @@ async function main() {
     const newBkgRes = createMockRes();
     await bkgHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: {
         driverId: registeredDriverId,
         customerName: 'Cancel Test',
@@ -979,7 +987,7 @@ async function main() {
     const cancelRes = createMockRes();
     await bkgHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${driverSessionToken}` },
       body: { action: 'cancel', bookingId: cancelBookingId }
     }, cancelRes);
 
@@ -1006,7 +1014,7 @@ async function main() {
     const bkgRes = createMockRes();
     await bkgHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: {
         driverId: registeredDriverId,
         customerName: 'Offline Test Customer',
@@ -1022,22 +1030,22 @@ async function main() {
 
     await bkgHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: { action: 'start', bookingId: testBkgId }
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${driverSessionToken}` },
+      body: { action: 'start', bookingId: testBkgId, pickupOtp: bkgRes.body?.booking?.pickupOtp }
     }, createMockRes());
 
     // Driver toggles OFFLINE during trip
     await drvHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${driverSessionToken}` },
       body: { driverId: registeredDriverId, isOnline: false }
     }, createMockRes());
 
     const completeRes = createMockRes();
     await bkgHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: { action: 'complete', bookingId: testBkgId }
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${driverSessionToken}` },
+      body: { action: 'complete', bookingId: testBkgId, endOtp: bkgRes.body?.booking?.endOtp }
     }, completeRes);
 
     const verifyDriverRes = createMockRes();
@@ -1196,9 +1204,9 @@ async function main() {
       throw new Error(`Expected 405 Method Not Allowed, got ${mnaRes.statusCode}`);
     }
 
-    // HTTP 400 Bad Request on missing booking fields
+    // HTTP 400 Bad Request on missing booking fields (with valid auth)
     const badReqRes = createMockRes();
-    await bookingsHandler({ method: 'POST', headers: { 'content-type': 'application/json' }, body: {} }, badReqRes);
+    await bookingsHandler({ method: 'POST', headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` }, body: {} }, badReqRes);
     if (badReqRes.statusCode !== 400) {
       throw new Error(`Expected 400 Bad Request, got ${badReqRes.statusCode}`);
     }
@@ -1404,9 +1412,12 @@ async function main() {
       args: [otpDriverId, otpDriverCode, otpPhone]
     });
 
+    const authMod = await loadModule('api/_lib/auth.ts');
+    const otpDriverToken = authMod.signJwt({ sub: otpDriverId, role: 'DRIVER', phone: otpPhone });
+
     const createReq = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: {
         driverId: otpDriverId,
         customerName: 'OTP Customer',
@@ -1431,7 +1442,7 @@ async function main() {
     // Attempt start with invalid OTP
     const badStartReq = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: {
         action: 'start',
         bookingId: bkg.id,
@@ -1448,7 +1459,7 @@ async function main() {
     // Start with valid OTP
     const goodStartReq = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: {
         action: 'start',
         bookingId: bkg.id,
@@ -1469,7 +1480,7 @@ async function main() {
     // Attempt complete with invalid PIN
     const badEndReq = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: {
         action: 'complete',
         bookingId: bkg.id,
@@ -1486,7 +1497,7 @@ async function main() {
     // Complete with valid PIN
     const goodEndReq = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: {
         action: 'complete',
         bookingId: bkg.id,
@@ -1521,7 +1532,7 @@ async function main() {
     // 49. Confirm Cash Collection & Commission Settle Workflow
     const cashReq = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: {
         action: 'confirm_cash',
         bookingId: bkg.id
@@ -1569,7 +1580,7 @@ async function main() {
 
     const cancelReq = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: {
         action: 'cancel',
         bookingId: cancelBkgId,
@@ -1664,7 +1675,7 @@ async function main() {
     const bkgEmailRes = createMockRes();
     await bookingsHandler({
       method: 'GET',
-      headers: {},
+      headers: { 'authorization': `Bearer ${adminToken}` },
       url: `/api/bookings?email=${encodeURIComponent(testCustEmail)}`
     }, bkgEmailRes);
     if (bkgEmailRes.statusCode !== 200 || !bkgEmailRes.body?.success || !Array.isArray(bkgEmailRes.body?.bookings) || bkgEmailRes.body.bookings.length === 0) {
@@ -1840,7 +1851,7 @@ async function main() {
     const prefRes = createMockRes();
     await drvIndexHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: { action: 'update_preferences', driverId: otpDriverId, livingArea: 'Kachiguda', outstationNoticeDays: 1 }
     }, prefRes);
     if (prefRes.statusCode !== 200 || prefRes.body?.livingArea !== 'Kachiguda') {
@@ -1850,7 +1861,7 @@ async function main() {
     const goOnlineRes = createMockRes();
     await drvIndexHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: { driverId: otpDriverId, isOnline: true, latitude: 17.385, longitude: 78.4867 }
     }, goOnlineRes);
     if (goOnlineRes.statusCode !== 200 || !goOnlineRes.body?.isOnline) {
@@ -1863,7 +1874,7 @@ async function main() {
     const expectedMapUrl = `https://www.google.com/maps?q=${e2ePickupLat},${e2ePickupLng}`;
     const e2eBookReq = {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: {
         driverId: otpDriverId,
         driverName: 'OTP Test Driver',
@@ -1896,7 +1907,7 @@ async function main() {
     const e2eAcceptRes = createMockRes();
     await bookingsHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: { action: 'accept', bookingId: e2eBkg.id, driverId: otpDriverId }
     }, e2eAcceptRes);
     if (e2eAcceptRes.statusCode !== 200 || e2eAcceptRes.body?.status !== 'Accepted') {
@@ -1907,7 +1918,7 @@ async function main() {
     const e2eStartRes = createMockRes();
     await bookingsHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: { action: 'start', bookingId: e2eBkg.id, pickupOtp: e2eBkg.pickupOtp }
     }, e2eStartRes);
     if (e2eStartRes.statusCode !== 200 || e2eStartRes.body?.status !== 'In Progress' || !e2eStartRes.body?.endOtp) {
@@ -1918,7 +1929,7 @@ async function main() {
     const e2eCompleteRes = createMockRes();
     await bookingsHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: { action: 'complete', bookingId: e2eBkg.id, endOtp: e2eStartRes.body.endOtp, finalFare: 500 }
     }, e2eCompleteRes);
     if (e2eCompleteRes.statusCode !== 200 || e2eCompleteRes.body?.status !== 'Completed') {
@@ -1929,7 +1940,7 @@ async function main() {
     const e2eCashRes = createMockRes();
     await bookingsHandler({
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
       body: { action: 'confirm_cash', bookingId: e2eBkg.id }
     }, e2eCashRes);
     if (e2eCashRes.statusCode !== 200 || !e2eCashRes.body?.success) {
@@ -1954,7 +1965,7 @@ async function main() {
       method: 'POST',
       url: '/api/customers/notifications',
       query: { action: 'notifications' },
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: {
         action: 'register_token',
         token: testFcmToken,
@@ -1982,6 +1993,7 @@ async function main() {
     await customersUnified({
       method: 'GET',
       url: `/api/customers/notifications?userId=${encodeURIComponent(otpDriverId)}`,
+      headers: { 'authorization': `Bearer ${otpDriverToken}` },
       query: { action: 'notifications', userId: otpDriverId }
     }, drvNtfRes);
     const hasBookingRequestAlert = (drvNtfRes.body?.notifications || []).some(n => n.type === 'booking_request');
@@ -1993,6 +2005,7 @@ async function main() {
     await customersUnified({
       method: 'GET',
       url: `/api/customers/notifications?email=${encodeURIComponent(freshCustEmail)}`,
+      headers: { 'authorization': `Bearer ${adminToken}` },
       query: { action: 'notifications', email: freshCustEmail }
     }, custNtfRes);
     const custTypes = (custNtfRes.body?.notifications || []).map(n => n.type);
@@ -2011,7 +2024,7 @@ async function main() {
       method: 'POST',
       url: '/api/customers/notifications',
       query: { action: 'notifications' },
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
       body: { action: 'mark_read', email: freshCustEmail }
     }, markReadRes);
     if (markReadRes.statusCode !== 200 || !markReadRes.body?.success) {
@@ -2022,6 +2035,7 @@ async function main() {
     await customersUnified({
       method: 'GET',
       url: `/api/customers/notifications?email=${encodeURIComponent(freshCustEmail)}`,
+      headers: { 'authorization': `Bearer ${adminToken}` },
       query: { action: 'notifications', email: freshCustEmail }
     }, afterReadRes);
     if (afterReadRes.body?.unreadCount !== 0) {
@@ -2350,6 +2364,482 @@ async function main() {
       }
 
       console.log(`[PASS] 65. Admin 2FA Authorization: Verified Phone-OTP-only blocked (400), creds-without-OTP blocked (401), non-admin phone blocked (403), and 2FA granted (200).`);
+      passed++;
+
+      // 66. Phase 1 Security: Booking GET IDOR, Role Enforcement & Privacy Redaction
+      const unauthGetBkg = createMockRes();
+      await bookingsHandler({ method: 'GET', url: `/api/bookings?phone=9848077665`, headers: {} }, unauthGetBkg);
+      if (unauthGetBkg.statusCode !== 401) {
+        throw new Error(`Expected 401 for unauthenticated GET /api/bookings, got ${unauthGetBkg.statusCode}`);
+      }
+
+      const spoofGetBkg = createMockRes();
+      await bookingsHandler({
+        method: 'GET',
+        url: `/api/bookings?phone=9848077665`,
+        headers: { 'authorization': `Bearer ${mockValidFirebaseJwt}` }
+      }, spoofGetBkg);
+      if (spoofGetBkg.statusCode !== 403) {
+        throw new Error(`Expected 403 for cross-customer GET /api/bookings, got ${spoofGetBkg.statusCode}`);
+      }
+
+      const drvQueryCustBkg = createMockRes();
+      await bookingsHandler({
+        method: 'GET',
+        url: `/api/bookings?phone=9848077665`,
+        headers: { 'authorization': `Bearer ${otpDriverToken}` }
+      }, drvQueryCustBkg);
+      if (drvQueryCustBkg.statusCode !== 403) {
+        throw new Error(`Expected 403 when driver queries customer phone bookings, got ${drvQueryCustBkg.statusCode}`);
+      }
+
+      const drvOwnQueueRes = createMockRes();
+      await bookingsHandler({
+        method: 'GET',
+        url: `/api/bookings?driverId=${encodeURIComponent(otpDriverId)}`,
+        headers: { 'authorization': `Bearer ${otpDriverToken}` }
+      }, drvOwnQueueRes);
+      if (drvOwnQueueRes.statusCode !== 200 || (drvOwnQueueRes.body?.bookings || []).some(b => b.pickupOtp || b.endOtp)) {
+        throw new Error(`Driver booking query leaked OTP/PIN or failed: ${JSON.stringify(drvOwnQueueRes.body)}`);
+      }
+      console.log(`[PASS] 66. Security (Bookings GET): Enforced 401 unauth, 403 IDOR/role isolation, and OTP/PIN redaction for drivers.`);
+      passed++;
+
+      // 67. Phase 1 Security: Booking POST Auth, Cross-Driver Block & Strict Empty OTP/PIN Rejection
+      const unauthPostBkg = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: { action: 'accept', bookingId: e2eBkg.id }
+      }, unauthPostBkg);
+      if (unauthPostBkg.statusCode !== 401) {
+        throw new Error(`Expected 401 for unauthenticated POST /api/bookings, got ${unauthPostBkg.statusCode}`);
+      }
+
+      const otherDrvToken = authMod.signJwt({ sub: 'drv-wrong-other-999', role: 'DRIVER', phone: '9111111111' });
+      const wrongDrvAccept = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otherDrvToken}` },
+        body: { action: 'accept', bookingId: e2eBkg.id }
+      }, wrongDrvAccept);
+      if (wrongDrvAccept.statusCode !== 403) {
+        throw new Error(`Expected 403 for cross-driver accept, got ${wrongDrvAccept.statusCode}`);
+      }
+
+      // Create fresh pending booking as OTP customer & test Pending privacy + empty OTP/PIN rejection
+      await drvApproveHandler({
+        method: 'POST',
+        headers: { 'authorization': `Bearer ${adminToken}`, 'content-type': 'application/json' },
+        body: { action: 'settle_commission', driverId: otpDriverId }
+      }, createMockRes());
+      await drvIndexHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { driverId: otpDriverId, isOnline: true }
+      }, createMockRes());
+
+      const secBkgRes = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        body: {
+          driverId: otpDriverId,
+          customerName: 'OTP Verified Security Rider',
+          customerPhone: otpCustPhone10,
+          serviceTitle: 'City Driver',
+          pickupLocation: 'Madhapur',
+          destinationLocation: 'Airport',
+          estimatedFare: 400,
+          idempotencyKey: `sec-otp-test-${runId}`
+        }
+      }, secBkgRes);
+      if (secBkgRes.statusCode !== 201 || secBkgRes.body?.booking?.driverPhone !== '') {
+        throw new Error(`Customer booking create did not succeed or leaked driverPhone while Pending: ${JSON.stringify(secBkgRes.body)}`);
+      }
+      const secBkgId = secBkgRes.body.booking.id;
+
+      // Empty Pickup OTP MUST be rejected (no bypass!)
+      const emptyOtpStart = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'start', bookingId: secBkgId }
+      }, emptyOtpStart);
+      if (emptyOtpStart.statusCode !== 400) {
+        throw new Error(`SECURITY BYPASS: Empty Pickup OTP was not rejected (HTTP ${emptyOtpStart.statusCode})`);
+      }
+
+      // Empty End PIN MUST be rejected (no bypass!)
+      const emptyPinComplete = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'complete', bookingId: secBkgId }
+      }, emptyPinComplete);
+      if (emptyPinComplete.statusCode !== 400) {
+        throw new Error(`SECURITY BYPASS: Empty End PIN was not rejected (HTTP ${emptyPinComplete.statusCode})`);
+      }
+      await db.execute({ sql: `DELETE FROM bookings WHERE id = ?;`, args: [secBkgId] });
+      await db.execute({ sql: `UPDATE drivers SET current_work_status = 'available', active_booking_id = NULL WHERE id = ?;`, args: [otpDriverId] });
+      console.log(`[PASS] 67. Security (Bookings POST & OTP/PIN): Enforced auth, Pending driver phone privacy, and rejected empty OTP/PIN bypasses.`);
+      passed++;
+
+      // 68. Phase 1 Security: Drivers Endpoint Auth & Public PII Sanitization
+      const unauthDrvMut = createMockRes();
+      await drvIndexHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: { driverId: otpDriverId, isOnline: false }
+      }, unauthDrvMut);
+      if (unauthDrvMut.statusCode !== 401) {
+        throw new Error(`Expected 401 on unauthenticated POST /api/drivers, got ${unauthDrvMut.statusCode}`);
+      }
+
+      const crossDrvMut = createMockRes();
+      await drvIndexHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otherDrvToken}` },
+        body: { driverId: otpDriverId, isOnline: false }
+      }, crossDrvMut);
+      if (crossDrvMut.statusCode !== 403) {
+        throw new Error(`Expected 403 on cross-driver POST /api/drivers, got ${crossDrvMut.statusCode}`);
+      }
+
+      const unauthPendingQuery = createMockRes();
+      await drvIndexHandler({
+        method: 'GET',
+        url: '/api/drivers?status=Pending',
+        headers: {}
+      }, unauthPendingQuery);
+      if (unauthPendingQuery.statusCode !== 401) {
+        throw new Error(`Expected 401 on unauthenticated GET /api/drivers?status=Pending, got ${unauthPendingQuery.statusCode}`);
+      }
+
+      const publicDrvRes = createMockRes();
+      await drvIndexHandler({ method: 'GET', url: '/api/drivers?status=Approved', headers: {} }, publicDrvRes);
+      const leakedDrv = (publicDrvRes.body?.drivers || []).find(
+        d => d.phone || d.email || d.upiId || d.paymentLinkUrl || d.pendingCommissionFee !== undefined
+      );
+      if (leakedDrv) {
+        throw new Error(`Public GET /api/drivers leaked private/financial fields: ${JSON.stringify(leakedDrv)}`);
+      }
+      console.log(`[PASS] 68. Security (Drivers): Enforced driver mutation auth and stripped public phone/email/UPI/commission leaks.`);
+      passed++;
+
+      // 69. Phase 1 Security: Register, Upload & Notifications Authentication Enforcement
+      const unauthReg = createMockRes();
+      await regHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: { name: 'Unauth Driver', phone: '9876500001' }
+      }, unauthReg);
+      if (unauthReg.statusCode !== 401) {
+        throw new Error(`Expected 401 on unauthenticated POST /api/drivers/register, got ${unauthReg.statusCode}`);
+      }
+
+      const uploadHandler = await loadHandler('api/upload.ts');
+      const unauthUpload = createMockRes();
+      await uploadHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: { dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' }
+      }, unauthUpload);
+      if (unauthUpload.statusCode !== 401) {
+        throw new Error(`Expected 401 on unauthenticated POST /api/upload, got ${unauthUpload.statusCode}`);
+      }
+
+      const unauthNtf = createMockRes();
+      await customersUnified({
+        method: 'GET',
+        url: '/api/customers/notifications?phone=9848077665',
+        query: { action: 'notifications', phone: '9848077665' }
+      }, unauthNtf);
+      if (unauthNtf.statusCode !== 401) {
+        throw new Error(`Expected 401 on unauthenticated GET /api/customers/notifications, got ${unauthNtf.statusCode}`);
+      }
+
+      const crossNtf = createMockRes();
+      await customersUnified({
+        method: 'GET',
+        url: '/api/customers/notifications?phone=9848077665',
+        headers: { 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        query: { action: 'notifications', phone: '9848077665' }
+      }, crossNtf);
+      if (crossNtf.statusCode !== 403) {
+        throw new Error(`Expected 403 on cross-customer notifications query, got ${crossNtf.statusCode}`);
+      }
+      console.log(`[PASS] 69. Security (Register/Upload/Notifications): Rejected unauthenticated & cross-user requests (401/403).`);
+      passed++;
+
+      // 70. Phase 1 Security: Legacy Admin 2FA Enforcement & Health Metadata Redaction
+      const prevAdmPhoneLegacy = process.env.ADMIN_PHONE;
+      process.env.ADMIN_PHONE = otpCustPhone10;
+      try {
+        const allDrvHandler = await loadHandler('api/admin/all-drivers.ts');
+        const legacyBypassAttempt = createMockRes();
+        await allDrvHandler({
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: { username: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD }
+        }, legacyBypassAttempt);
+        if (legacyBypassAttempt.statusCode !== 401) {
+          throw new Error(`SECURITY BYPASS: POST /api/admin/all-drivers bypassed ADMIN_PHONE 2FA (HTTP ${legacyBypassAttempt.statusCode})`);
+        }
+      } finally {
+        if (prevAdmPhoneLegacy === undefined) delete process.env.ADMIN_PHONE;
+        else process.env.ADMIN_PHONE = prevAdmPhoneLegacy;
+      }
+
+      const healthHandler = await loadHandler('api/health.ts');
+      const healthSecRes = createMockRes();
+      await healthHandler({ method: 'GET', headers: {} }, healthSecRes);
+      if (healthSecRes.body?.database?.tursoHost || healthSecRes.body?.storage?.bucket || healthSecRes.body?.storage?.publicUrl) {
+        throw new Error(`Health endpoint exposed sensitive infra host/bucket/URL: ${JSON.stringify(healthSecRes.body)}`);
+      }
+      console.log(`[PASS] 70. Security (Admin Legacy 2FA & Health): Blocked 2FA bypass on /api/admin/all-drivers and redacted infra details in /api/health.`);
+      passed++;
+
+      // 71. Phase 2 State Guards: Strict booking state transitions & duplicate/invalid prevention
+      await drvApproveHandler({
+        method: 'POST',
+        headers: { 'authorization': `Bearer ${adminToken}`, 'content-type': 'application/json' },
+        body: { action: 'settle_commission', driverId: otpDriverId }
+      }, createMockRes());
+      await drvIndexHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { driverId: otpDriverId, isOnline: true }
+      }, createMockRes());
+
+      const stBkgRes = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        body: {
+          driverId: otpDriverId,
+          customerName: 'State Guard Rider',
+          customerPhone: otpCustPhone10,
+          serviceTitle: 'City Driver',
+          pickupLocation: 'Ameerpet',
+          destinationLocation: 'Kukatpally',
+          estimatedFare: 1, // Attempt client fare spoof -> must be clamped to minHours * hourlyRate
+          idempotencyKey: `state-guard-${runId}`
+        }
+      }, stBkgRes);
+      const stBkg = stBkgRes.body?.booking;
+      if (stBkgRes.statusCode !== 201 || !stBkg?.id || stBkg.estimatedFare < 400) {
+        throw new Error(`State guard create or fare floor failed: ${JSON.stringify(stBkgRes.body)}`);
+      }
+
+      // confirm_cash BEFORE Completed -> 409
+      const cashEarlyRes = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'confirm_cash', bookingId: stBkg.id }
+      }, cashEarlyRes);
+      if (cashEarlyRes.statusCode !== 409) {
+        throw new Error(`Expected 409 for early confirm_cash, got ${cashEarlyRes.statusCode}`);
+      }
+
+      // complete BEFORE In Progress -> 409
+      const compEarlyRes = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'complete', bookingId: stBkg.id, endOtp: stBkg.endOtp }
+      }, compEarlyRes);
+      if (compEarlyRes.statusCode !== 409) {
+        throw new Error(`Expected 409 for early complete, got ${compEarlyRes.statusCode}`);
+      }
+
+      // accept Pending -> 200; duplicate accept -> 409
+      const firstAcc = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'accept', bookingId: stBkg.id }
+      }, firstAcc);
+      const dupAcc = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'accept', bookingId: stBkg.id }
+      }, dupAcc);
+      if (firstAcc.statusCode !== 200 || dupAcc.statusCode !== 409) {
+        throw new Error(`Accept guard failed: first=${firstAcc.statusCode}, dup=${dupAcc.statusCode}`);
+      }
+
+      // start + complete + duplicate complete -> 409 + cancel Completed as customer -> 409
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'start', bookingId: stBkg.id, pickupOtp: stBkg.pickupOtp }
+      }, createMockRes());
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'complete', bookingId: stBkg.id, endOtp: stBkg.endOtp }
+      }, createMockRes());
+
+      const dupComp = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'complete', bookingId: stBkg.id, endOtp: stBkg.endOtp }
+      }, dupComp);
+      if (dupComp.statusCode !== 409) {
+        throw new Error(`Expected 409 on duplicate complete, got ${dupComp.statusCode}`);
+      }
+
+      const cancelCompletedCust = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        body: { action: 'cancel', bookingId: stBkg.id }
+      }, cancelCompletedCust);
+      if (cancelCompletedCust.statusCode !== 409) {
+        throw new Error(`Expected 409 when customer cancels Completed trip, got ${cancelCompletedCust.statusCode}`);
+      }
+      console.log(`[PASS] 71. Phase 2 State Guards: Enforced booking FSM transitions (accept/start/complete/cash/cancel) and estimatedFare floor.`);
+      passed++;
+
+      // 72. Phase 2 Server/Client Fare Parity (Odometer Extra KM + Dynamic App Settings)
+      await drvApproveHandler({
+        method: 'POST',
+        headers: { 'authorization': `Bearer ${adminToken}`, 'content-type': 'application/json' },
+        body: { action: 'settle_commission', driverId: otpDriverId }
+      }, createMockRes());
+      await drvIndexHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'update_preferences', driverId: otpDriverId, services: ['City Driver', 'Outstation Driver'] }
+      }, createMockRes());
+      await drvIndexHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { driverId: otpDriverId, isOnline: true }
+      }, createMockRes());
+
+      const odoBkgRes = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        body: {
+          driverId: otpDriverId,
+          customerName: 'Outstation Odo Rider',
+          customerPhone: otpCustPhone10,
+          serviceTitle: 'Outstation Driver',
+          pickupLocation: 'Gachibowli',
+          destinationLocation: 'Vijayawada',
+          outboundDistanceKm: 280,
+          outboundDurationMinutes: 300,
+          idempotencyKey: `odo-parity-${runId}`
+        }
+      }, odoBkgRes);
+      const odoBkg = odoBkgRes.body?.booking;
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'start', bookingId: odoBkg.id, pickupOtp: odoBkg.pickupOtp, odometerKm: 1000 }
+      }, createMockRes());
+      const odoCompRes = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: { action: 'complete', bookingId: odoBkg.id, endOtp: odoBkg.endOtp, odometerKm: 1280 }
+      }, odoCompRes);
+      const odoDbRow = await db.execute({ sql: `SELECT actual_traveled_km, extra_km_charges, final_fare FROM bookings WHERE id = ?;`, args: [odoBkg.id] });
+      if (
+        odoCompRes.statusCode !== 200 ||
+        Number(odoDbRow.rows[0].actual_traveled_km) !== 280 ||
+        Number(odoDbRow.rows[0].extra_km_charges) !== 360 ||
+        Number(odoCompRes.body.finalFare) !== Number(odoDbRow.rows[0].final_fare)
+      ) {
+        throw new Error(`Server odometer/extra-km parity failed: ${JSON.stringify({ body: odoCompRes.body, db: odoDbRow.rows[0] })}`);
+      }
+      console.log(`[PASS] 72. Phase 2 Fare Parity: Odometer distance (280km) -> exact extra_km_charges ₹360 persisted in DB.`);
+      passed++;
+
+      // 73. Phase 2 Persistence APIs: raise_dispute, admin_correct, admin_reassign & verify_document
+      const dispRes = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${mockValidFirebaseJwt}` },
+        body: { action: 'raise_dispute', bookingId: odoBkg.id, reason: 'Toll charge check' }
+      }, dispRes);
+      if (dispRes.statusCode !== 200 || !dispRes.body?.disputeFlag) {
+        throw new Error(`raise_dispute failed: ${JSON.stringify(dispRes.body)}`);
+      }
+
+      const corrRes = createMockRes();
+      await bookingsHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${adminToken}` },
+        body: {
+          action: 'admin_correct',
+          bookingId: odoBkg.id,
+          changes: { status: 'Completed', finalFare: 3500 },
+          reason: 'Verified toll adjustment'
+        }
+      }, corrRes);
+      const corrRow = await db.execute({ sql: `SELECT final_fare, status, dispute_flag, admin_correction_reason FROM bookings WHERE id = ?;`, args: [odoBkg.id] });
+      if (corrRes.statusCode !== 200 || Number(corrRow.rows[0].final_fare) !== 3500 || Number(corrRow.rows[0].dispute_flag) !== 0) {
+        throw new Error(`admin_correct persistence failed: ${JSON.stringify(corrRow.rows[0])}`);
+      }
+
+      await db.execute({ sql: `DELETE FROM bookings WHERE id IN (?, ?);`, args: [stBkg.id, odoBkg.id] });
+      await db.execute({ sql: `UPDATE drivers SET is_hold = 0, pending_commission_fee = 0, current_work_status = 'available', active_booking_id = NULL WHERE id = ?;`, args: [otpDriverId] });
+      console.log(`[PASS] 73. Phase 2 Persistence APIs: Verified raise_dispute & admin_correct round-trip persistence in DB.`);
+      passed++;
+
+      // 74. Phase 3 Persistence: Driver Profile Update, Document Re-upload & Admin KYC Verify Round-Trip
+      const profUpdateRes = createMockRes();
+      await drvIndexHandler({
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': `Bearer ${otpDriverToken}` },
+        body: {
+          action: 'update_preferences',
+          driverId: otpDriverId,
+          name: 'OTP Driver Updated',
+          area: 'Banjara Hills',
+          experienceYears: 7,
+          description: 'Senior corporate driver',
+          documentUpdate: { type: 'Driving Licence (Front)', url: 'https://cdn.example.com/dl-new.jpg' }
+        }
+      }, profUpdateRes);
+      if (profUpdateRes.statusCode !== 200 || profUpdateRes.body?.name !== 'OTP Driver Updated') {
+        throw new Error(`Driver profile update failed: ${JSON.stringify(profUpdateRes.body)}`);
+      }
+      const docCheck = await db.execute({
+        sql: `SELECT id, status, url FROM driver_documents WHERE driver_id = ? AND type = 'Driving Licence (Front)' LIMIT 1;`,
+        args: [otpDriverId]
+      });
+      if (docCheck.rows.length === 0 || docCheck.rows[0].status !== 'Under Review') {
+        throw new Error(`Document re-upload did not persist cleanly: ${JSON.stringify(docCheck.rows)}`);
+      }
+
+      const verifyDocRes = createMockRes();
+      await drvApproveHandler({
+        method: 'POST',
+        headers: { 'authorization': `Bearer ${adminToken}`, 'content-type': 'application/json' },
+        body: {
+          action: 'verify_document',
+          driverId: otpDriverId,
+          docId: String(docCheck.rows[0].id),
+          docStatus: 'Verified'
+        }
+      }, verifyDocRes);
+      const docVerifiedRow = await db.execute({
+        sql: `SELECT status FROM driver_documents WHERE id = ?;`,
+        args: [String(docCheck.rows[0].id)]
+      });
+      if (verifyDocRes.statusCode !== 200 || docVerifiedRow.rows[0]?.status !== 'Verified') {
+        throw new Error(`Admin verify_document did not persist to DB: ${JSON.stringify(verifyDocRes.body)}`);
+      }
+      await db.execute({ sql: `DELETE FROM driver_documents WHERE driver_id = ?;`, args: [otpDriverId] });
+      console.log(`[PASS] 74. Phase 3 Persistence: Verified driver profile update, doc re-upload ('Under Review'), and admin KYC verification ('Verified') in DB.`);
       passed++;
     } finally {
       globalThis.fetch = originalFetch;

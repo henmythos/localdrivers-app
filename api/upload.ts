@@ -1,4 +1,5 @@
 import { uploadFileBuffer, parseDataUrl } from './_lib/storage.js';
+import { resolveRequestActor } from './_lib/auth.js';
 
 export default async function handler(req: any, res: any) {
   const reqId = `upl-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -21,6 +22,14 @@ export default async function handler(req: any, res: any) {
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
+    const actor = await resolveRequestActor(req, body);
+    if (actor.role === 'anonymous') {
+      return res.status(401).json({
+        success: false,
+        error: 'Unauthorized: Please sign in via Mobile OTP before uploading files.',
+        requestId: reqId,
+      });
+    }
     const { dataUrl, folder = 'driver-documents' } = body;
 
     if (!dataUrl) {

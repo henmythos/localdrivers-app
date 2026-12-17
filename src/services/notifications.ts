@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { apiClient } from './apiClient';
+import { authService } from './auth';
 
 interface NativeNotificationsPluginInterface {
   getPermissionStatus(): Promise<{ granted: boolean }>;
@@ -68,6 +69,7 @@ export const notificationsService = {
 
         if (res.token) {
           localStorage.setItem(FCM_TOKEN_CACHE_KEY, res.token);
+          const headers = await authService.getActorAuthHeaders(identity?.role);
           await apiClient.post(
             '/api/customers/notifications',
             {
@@ -79,7 +81,7 @@ export const notificationsService = {
               phone: identity?.phone || '',
               platform: Capacitor.getPlatform(),
             },
-            { fallbackErrorMessage: 'Could not register push token.' }
+            { headers, fallbackErrorMessage: 'Could not register push token.' }
           ).catch(() => {});
           return { granted: true, token: res.token };
         }
@@ -124,11 +126,16 @@ export const notificationsService = {
       return { notifications: [], unreadCount: 0 };
     }
 
+    const headers = await authService.getActorAuthHeaders(identity.role);
+    if (!headers.Authorization) {
+      return { notifications: [], unreadCount: 0 };
+    }
+
     const res = await apiClient.get<{
       success: boolean;
       unreadCount: number;
       notifications: AppNotificationItem[];
-    }>(`/api/customers/notifications?${params.toString()}`);
+    }>(`/api/customers/notifications?${params.toString()}`, { headers });
 
     if (res.success && Array.isArray(res.data?.notifications)) {
       return {
@@ -140,10 +147,12 @@ export const notificationsService = {
   },
 
   async markReadAsync(params: NotificationIdentity & { notificationId?: string }): Promise<boolean> {
+    const headers = await authService.getActorAuthHeaders(params.role);
+    if (!headers.Authorization) return false;
     const res = await apiClient.post<{ success: boolean }>('/api/customers/notifications', {
       action: 'mark_read',
       ...params,
-    });
+    }, { headers });
     return Boolean(res.success && res.data?.success);
   },
 };

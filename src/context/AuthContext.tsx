@@ -158,11 +158,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const syncVerifiedCustomer = async (authUser: AuthUser, idToken: string | null) => {
     if (!authUser.phoneDigits10 || !idToken) return;
     try {
+      const prevPhone = localStorage.getItem('localdrivers_verified_customer_phone') || '';
+      if (prevPhone && prevPhone !== authUser.phoneDigits10) {
+        localStorage.removeItem('localdrivers_customer_name');
+        localStorage.removeItem('localdrivers_customer_profile');
+      }
       localStorage.setItem('localdrivers_verified_customer_phone', authUser.phoneDigits10);
       await customerService.syncCustomerProfileAsync(
         {
           phone: authUser.phoneDigits10,
-          email: authUser.email || `user_${authUser.phoneDigits10}@localdrivers.in`,
+          email: authUser.email || undefined,
           name: localStorage.getItem('localdrivers_customer_name') || authUser.fullName || '',
           firebaseUid: authUser.uid,
         },

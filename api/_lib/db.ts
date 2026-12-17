@@ -131,7 +131,9 @@ export async function initDb(): Promise<Client> {
       "ALTER TABLE drivers ADD COLUMN outstation_notice_days INTEGER DEFAULT 1;",
       "ALTER TABLE drivers ADD COLUMN payment_link_url TEXT;",
       "ALTER TABLE drivers ADD COLUMN upi_id TEXT;",
-      "ALTER TABLE drivers ADD COLUMN firebase_uid TEXT;"
+      "ALTER TABLE drivers ADD COLUMN firebase_uid TEXT;",
+      "ALTER TABLE drivers ADD COLUMN commission_settled_at TEXT;",
+      "ALTER TABLE drivers ADD COLUMN commission_settled_by TEXT;"
     ];
 
     for (const alterSql of safeAddColumns) {
@@ -211,7 +213,18 @@ export async function initDb(): Promise<Client> {
       "ALTER TABLE bookings ADD COLUMN vehicle_type TEXT;",
       "ALTER TABLE bookings ADD COLUMN vehicle_model TEXT;",
       "ALTER TABLE bookings ADD COLUMN customer_email TEXT;",
-      "ALTER TABLE bookings ADD COLUMN customer_id TEXT;"
+      "ALTER TABLE bookings ADD COLUMN customer_id TEXT;",
+      "ALTER TABLE bookings ADD COLUMN odometer_start_km REAL;",
+      "ALTER TABLE bookings ADD COLUMN odometer_end_km REAL;",
+      "ALTER TABLE bookings ADD COLUMN actual_traveled_km REAL;",
+      "ALTER TABLE bookings ADD COLUMN night_charges REAL DEFAULT 0;",
+      "ALTER TABLE bookings ADD COLUMN extra_km_charges REAL DEFAULT 0;",
+      "ALTER TABLE bookings ADD COLUMN dispute_flag INTEGER DEFAULT 0;",
+      "ALTER TABLE bookings ADD COLUMN dispute_reason TEXT;",
+      "ALTER TABLE bookings ADD COLUMN admin_corrected_by TEXT;",
+      "ALTER TABLE bookings ADD COLUMN admin_corrected_at TEXT;",
+      "ALTER TABLE bookings ADD COLUMN admin_correction_reason TEXT;",
+      "ALTER TABLE bookings ADD COLUMN rejected_driver_ids TEXT;"
     ];
 
     for (const alterSql of safeAddBookingColumns) {
@@ -405,7 +418,10 @@ export async function initDb(): Promise<Client> {
         "ALTER TABLE drivers ADD COLUMN living_area TEXT DEFAULT 'Hyderabad';",
         "ALTER TABLE drivers ADD COLUMN outstation_notice_days INTEGER DEFAULT 1;",
         "ALTER TABLE drivers ADD COLUMN payment_link_url TEXT;",
-        "ALTER TABLE drivers ADD COLUMN upi_id TEXT;"
+        "ALTER TABLE drivers ADD COLUMN upi_id TEXT;",
+        "ALTER TABLE drivers ADD COLUMN firebase_uid TEXT;",
+        "ALTER TABLE drivers ADD COLUMN commission_settled_at TEXT;",
+        "ALTER TABLE drivers ADD COLUMN commission_settled_by TEXT;"
       ];
       for (const alterSql of safeAddColumnsLocal) {
         try { await dbClient.execute(alterSql); } catch {}
@@ -473,7 +489,18 @@ export async function initDb(): Promise<Client> {
         "ALTER TABLE bookings ADD COLUMN vehicle_type TEXT;",
         "ALTER TABLE bookings ADD COLUMN vehicle_model TEXT;",
         "ALTER TABLE bookings ADD COLUMN customer_email TEXT;",
-        "ALTER TABLE bookings ADD COLUMN customer_id TEXT;"
+        "ALTER TABLE bookings ADD COLUMN customer_id TEXT;",
+        "ALTER TABLE bookings ADD COLUMN odometer_start_km REAL;",
+        "ALTER TABLE bookings ADD COLUMN odometer_end_km REAL;",
+        "ALTER TABLE bookings ADD COLUMN actual_traveled_km REAL;",
+        "ALTER TABLE bookings ADD COLUMN night_charges REAL DEFAULT 0;",
+        "ALTER TABLE bookings ADD COLUMN extra_km_charges REAL DEFAULT 0;",
+        "ALTER TABLE bookings ADD COLUMN dispute_flag INTEGER DEFAULT 0;",
+        "ALTER TABLE bookings ADD COLUMN dispute_reason TEXT;",
+        "ALTER TABLE bookings ADD COLUMN admin_corrected_by TEXT;",
+        "ALTER TABLE bookings ADD COLUMN admin_corrected_at TEXT;",
+        "ALTER TABLE bookings ADD COLUMN admin_correction_reason TEXT;",
+        "ALTER TABLE bookings ADD COLUMN rejected_driver_ids TEXT;"
       ];
       for (const alterSql of safeAddBookingColumnsLocal) {
         try { await dbClient.execute(alterSql); } catch {}

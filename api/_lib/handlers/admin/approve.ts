@@ -33,7 +33,8 @@ export default async function handler(req: any, res: any) {
   try {
     const db = await initDb();
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
-    const { driverId, action, isHold } = body;
+    const { action, isHold } = body;
+    const driverId = body.driverId || body.id;
 
     if (!driverId) {
       return res.status(400).json({
@@ -94,9 +95,20 @@ export default async function handler(req: any, res: any) {
 
     // 2. ACTION: SETTLE COMMISSION & LIFT HOLD (Blueprint 10% Platform Fee Clearance)
     if (action === 'settle_commission' || action === 'clear_commission') {
+      const settledBy = process.env.ADMIN_USERNAME?.trim() || 'Admin';
+      const settledAtIso = new Date().toISOString();
       await db.execute({
-        sql: `UPDATE drivers SET is_hold = 0, pending_commission_fee = 0, status = 'Approved', updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
-        args: [canonicalDriverId],
+        sql: `
+          UPDATE drivers SET
+            is_hold = 0,
+            pending_commission_fee = 0,
+            status = 'Approved',
+            commission_settled_at = ?,
+            commission_settled_by = ?,
+            updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?;
+        `,
+        args: [settledAtIso, settledBy, canonicalDriverId],
       });
       await db.execute({
         sql: `UPDATE bookings SET commission_settled = 1, updated_at = CURRENT_TIMESTAMP WHERE driver_id = ? AND commission_fee > 0;`,
@@ -119,7 +131,55 @@ export default async function handler(req: any, res: any) {
         driverId: canonicalDriverId,
         isHold: false,
         pendingCommissionFee: 0,
+        settledAt: settledAtIso,
+        settledBy,
         message: `Commission payment verified and hold lifted for driver ${driverName}. Driver is now active and ready for new dispatches.`,
+        requestId: reqId,
+      });
+    }
+
+    // 2b. ACTION: UPDATE INDIVIDUAL KYC DOCUMENT VERIFICATION STATUS
+    if (action === 'verify_document') {
+      const { docId, docStatus } = body;
+      if (!docId || !['Verified', 'Rejected', 'Under Review'].includes(String(docStatus))) {
+        return res.status(400).json({
+          success: false,
+          error: 'Valid docId and docStatus (Verified, Rejected, Under Review) are required.',
+          requestId: reqId,
+        });
+      }
+
+      await db.execute({
+        sql: `UPDATE driver_documents SET status = ? WHERE id = ? AND driver_id = ?;`,
+        args: [String(docStatus), String(docId), canonicalDriverId],
+      });
+
+      const allDocsRes = await db.execute({
+        sql: `SELECT status FROM driver_documents WHERE driver_id = ?;`,
+        args: [canonicalDriverId],
+      });
+      const allVerified =
+        allDocsRes.rows.length > 0 && allDocsRes.rows.every((r: any) => String(r.status) === 'Verified');
+
+      if (allVerified) {
+        await db.execute({
+          sql: `UPDATE drivers SET verification_badge = 1, status = 'Approved', is_hold = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
+          args: [canonicalDriverId],
+        });
+      } else {
+        await db.execute({
+          sql: `UPDATE drivers SET verification_badge = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
+          args: [canonicalDriverId],
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        driverId: canonicalDriverId,
+        docId: String(docId),
+        docStatus: String(docStatus),
+        allVerified,
+        message: `Document updated to ${docStatus} for ${driverName}.`,
         requestId: reqId,
       });
     }

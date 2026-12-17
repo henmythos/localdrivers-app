@@ -86,13 +86,13 @@ export const DriverLoginPage: React.FC = () => {
   }, [isAuthLoaded, isSignedIn, user, getToken, navigate]);
 
   return (
-    <div className="min-h-[85vh] flex items-center justify-center px-4 py-12">
-      <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-md w-full border border-slate-200/80 shadow-2xl space-y-6">
+    <div className="min-h-[85vh] flex items-center justify-center px-4 py-12 bg-slate-50">
+      <div className="bg-white rounded-2xl p-6 sm:p-8 max-w-md w-full border border-slate-200 shadow-soft space-y-6">
 
         {/* Header Branding */}
         <div className="text-center">
-          <div className="w-14 h-14 bg-gradient-to-tr from-brand-700 to-brand-500 rounded-2xl flex items-center justify-center text-white mx-auto mb-3 shadow-lg shadow-brand-500/30">
-            <Car className="w-8 h-8 stroke-[2.2]" />
+          <div className="w-12 h-12 bg-brand-600 rounded-xl flex items-center justify-center text-white mx-auto mb-3">
+            <Car className="w-6 h-6 stroke-[2.2]" />
           </div>
           <h1 className="text-2xl font-black text-slate-900">Driver Partner Login</h1>
           <p className="text-xs text-slate-500 mt-1">

@@ -1,7 +1,6 @@
 import { apiClient } from './apiClient';
 import { CustomerProfile } from '../types';
 import { authService } from './auth';
-import { auth } from './firebase';
 
 export interface CustomerSyncData {
   email?: string;
@@ -9,14 +8,13 @@ export interface CustomerSyncData {
   phone?: string;
   avatarUrl?: string;
   city?: string;
-  clerkId?: string;
   firebaseUid?: string;
 }
 
 async function resolveCustomerBearerHeaders(explicitToken?: string | null): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   try {
-    const token = explicitToken || (auth.currentUser ? await auth.currentUser.getIdToken() : null);
+    const token = explicitToken || (await authService.getFirebaseTokenAsync());
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -25,7 +23,7 @@ async function resolveCustomerBearerHeaders(explicitToken?: string | null): Prom
 }
 
 export const customerService = {
-  // Sync customer profile with backend on Google Login (attaches verified Firebase ID token)
+  // Sync customer profile with backend on Mobile OTP Sign-In (attaches verified Firebase ID token)
   async syncCustomerProfileAsync(
     data: CustomerSyncData,
     idToken?: string | null
@@ -36,7 +34,7 @@ export const customerService = {
         '/api/customers/sync',
         {
           ...data,
-          firebaseUid: data.firebaseUid || data.clerkId,
+          firebaseUid: data.firebaseUid,
         },
         {
           headers,

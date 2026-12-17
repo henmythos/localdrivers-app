@@ -87,11 +87,16 @@ export const driversService = {
   async getDriverByIdAsync(id: string): Promise<Driver | null> {
     const authState = authService.getAuthState();
     const isAdmin = authState.isAdminAuthenticated;
+    const isSelfDriver = authState.isDriverAuthenticated && authState.driver?.id === id;
 
     const endpoint = isAdmin
       ? `/api/admin/all-drivers?id=${encodeURIComponent(id)}`
       : `/api/drivers?id=${encodeURIComponent(id)}`;
-    const headers = isAdmin ? authService.getAdminAuthHeaders() : undefined;
+    const headers = isAdmin
+      ? authService.getAdminAuthHeaders()
+      : isSelfDriver
+      ? authService.getDriverAuthHeaders()
+      : undefined;
 
     const res = await apiClient.get<{ driver?: Driver; drivers?: Driver[] }>(endpoint, {
       headers,
@@ -120,6 +125,7 @@ export const driversService = {
     isOnline: boolean,
     location?: any
   ): Promise<{ success: boolean; driver?: Driver; error?: string; message?: string }> {
+    const headers = await authService.getActorAuthHeaders('driver');
     const res = await apiClient.post<{
       success: boolean;
       driverId: string;
@@ -135,6 +141,7 @@ export const driversService = {
       latitude: location?.latitude,
       longitude: location?.longitude,
     }, {
+      headers,
       fallbackErrorMessage: 'Could not update online status. Please check your network connection.',
     });
 
@@ -162,9 +169,9 @@ export const driversService = {
 
   // Register driver with real database persistence
   async registerDriverAsync(
-    input: Parameters<typeof dbService.registerDriver>[0] & { idToken?: string; firebaseToken?: string; clerkToken?: string }
+    input: Parameters<typeof dbService.registerDriver>[0] & { idToken?: string; firebaseToken?: string }
   ): Promise<{ success: boolean; driverId?: string; driverCode?: string; error?: string }> {
-    const token = input.idToken || input.firebaseToken || input.clerkToken;
+    const token = input.idToken || input.firebaseToken || (await authService.getFirebaseTokenAsync());
     const res = await apiClient.post<{ success: boolean; driverId?: string; driverCode?: string; error?: string }>(
       '/api/drivers/register',
       input,
@@ -178,7 +185,7 @@ export const driversService = {
     if (res.success && res.data?.success) {
       // Synchronize with local storage only after backend confirmation
       try {
-        const { idToken: _omitIdToken, firebaseToken: _omitFbToken, clerkToken: _omitToken, ...driverInput } = input;
+        const { idToken: _omitIdToken, firebaseToken: _omitFbToken, ...driverInput } = input;
         dbService.upsertDriver({
           ...driverInput,
           id: res.data.driverId || `drv-${Date.now()}`,
@@ -341,6 +348,7 @@ export const driversService = {
       longitude?: number;
     }
   ): Promise<{ success: boolean; error?: string }> {
+    const headers = await authService.getActorAuthHeaders('driver');
     const res = await apiClient.post<{ success: boolean; error?: string }>(
       '/api/drivers',
       {
@@ -348,7 +356,7 @@ export const driversService = {
         driverId,
         ...updates,
       },
-      { fallbackErrorMessage: 'Failed to save driving preferences to server.' }
+      { headers, fallbackErrorMessage: 'Failed to save driving preferences to server.' }
     );
 
     if (res.success && res.data?.success) {
@@ -452,7 +460,56 @@ export const driversService = {
     return dbService.toggleDriverOnline(id, isOnline, location);
   },
 
+  async updateProfileAsync(
+    id: string,
+    updates: Partial<Driver> & { documentUpdate?: { type: string; url: string } }
+  ): Promise<{ success: boolean; driver?: Driver; error?: string }> {
+    const headers = await authService.getActorAuthHeaders('driver');
+    const res = await apiClient.post<{ success: boolean; error?: string }>(
+      '/api/drivers',
+      {
+        action: 'update_preferences',
+        driverId: id,
+        name: updates.name,
+        area: updates.area,
+        livingArea: updates.livingArea || updates.area,
+        experienceYears: updates.experienceYears,
+        description: updates.description,
+        services: updates.services,
+        vehicleCategories: updates.vehicleCategories,
+        documentUpdate: updates.documentUpdate,
+      },
+      { headers, fallbackErrorMessage: 'Failed to save driver profile to server.' }
+    );
+    if (res.success && res.data?.success) {
+      const updated = dbService.updateDriverProfile(id, updates);
+      return { success: true, driver: updated };
+    }
+    return { success: false, error: res.error || res.data?.error };
+  },
+
+  async verifyDocumentAsync(
+    driverId: string,
+    docId: string,
+    docStatus: 'Verified' | 'Rejected' | 'Under Review'
+  ): Promise<{ success: boolean; allVerified?: boolean; error?: string }> {
+    const res = await apiClient.post<{ success: boolean; allVerified?: boolean; error?: string }>(
+      '/api/admin/approve',
+      { action: 'verify_document', driverId, docId, docStatus },
+      {
+        headers: authService.getAdminAuthHeaders(),
+        fallbackErrorMessage: 'Failed to update KYC document status.',
+      }
+    );
+    return {
+      success: Boolean(res.success && res.data?.success),
+      allVerified: res.data?.allVerified,
+      error: res.error || res.data?.error,
+    };
+  },
+
   updateProfile(id: string, updates: Partial<Driver>): Driver | undefined {
+    this.updateProfileAsync(id, updates).catch(console.error);
     return dbService.updateDriverProfile(id, updates);
   },
 
