@@ -18,7 +18,7 @@ export const AboutPage: React.FC = () => {
         
         {/* Header */}
         <div className="border-b border-slate-100 pb-6 text-center">
-          <img src="/logo.png" alt="Localdrivers Hyderabad" className="h-12 mx-auto mb-3 object-contain" />
+          <img src="/logo-sm.png" alt="Localdrivers Hyderabad" decoding="async" className="h-12 mx-auto mb-3 object-contain" />
           <h1 className="text-3xl font-black text-slate-900">Your Driver. Your Journey.</h1>
           <p className="text-xs text-slate-500 mt-2 max-w-xl mx-auto">
             Hyderabad's trusted on-demand driver booking platform connecting vehicle owners with 100% background-verified professional drivers.

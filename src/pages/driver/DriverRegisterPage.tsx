@@ -244,7 +244,12 @@ export const DriverRegisterPage: React.FC = () => {
         { id: `doc-lic-b-${Date.now()}`, type: 'Driving Licence (Back)' as const, status: 'Under Review' as const, url: cLicB, uploadedAt: new Date().toISOString() },
       ];
 
-      const firebaseToken = (await getToken()) || undefined;
+      const firebaseToken = (await getToken(true)) || (await getToken()) || undefined;
+      if (!firebaseToken) {
+        setError('Your Mobile OTP session has expired. Please verify your mobile number again before submitting.');
+        setIsSubmitting(false);
+        return;
+      }
 
       const res = await driversService.registerDriverAsync({
         name: formData.name.trim(),
@@ -280,7 +285,7 @@ export const DriverRegisterPage: React.FC = () => {
         return;
       }
 
-      setSubmittedPhone(formData.phone.trim());
+      setSubmittedPhone(formData.phone.trim() || verifiedPhone10);
       setSubmittedCode(res.driverCode || '');
       setAllowResubmit(false);
       setIsSubmitted(true);
@@ -307,13 +312,12 @@ export const DriverRegisterPage: React.FC = () => {
         return (
           <div
             key={step.num}
-            className={`p-2.5 rounded-2xl border text-center transition-all ${
-              isCompleted
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : isCurrent
+            className={`p-2.5 rounded-2xl border text-center transition-all ${isCompleted
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : isCurrent
                 ? 'bg-brand-50 border-brand-300 text-brand-900 shadow-xs'
                 : 'bg-slate-50 border-slate-200 text-slate-400'
-            }`}
+              }`}
           >
             <div className="flex items-center justify-center gap-1 text-[10px] font-black uppercase tracking-wider">
               {isCompleted ? (
@@ -329,11 +333,11 @@ export const DriverRegisterPage: React.FC = () => {
     </div>
   );
 
-  // State 0: Checking Google auth or existing driver status
+  // State 0: Checking Mobile OTP session or existing driver status
   if (!isAuthLoaded || isCheckingStatus) {
     return (
       <div className="min-h-[85vh] flex items-center justify-center px-4 py-12">
-        <div className="bg-white rounded-3xl p-8 max-w-md w-full border border-slate-200 shadow-2xl text-center space-y-4">
+        <div className="bg-white rounded-2xl p-7 max-w-md w-full border border-slate-200 shadow-sm text-center space-y-4">
           <Loader2 className="w-10 h-10 text-brand-600 animate-spin mx-auto" />
           <h2 className="text-lg font-black text-slate-900">Checking Account Status...</h2>
           <p className="text-xs text-slate-500">
@@ -344,14 +348,14 @@ export const DriverRegisterPage: React.FC = () => {
     );
   }
 
-  // State 1: NOT signed in with Google -> Mandatory Step 1 Gate (No direct signup allowed)
+  // State 1: NOT signed in with Mobile OTP -> Mandatory Step 1 Gate
   if (!isSignedIn || !user) {
     return (
       <div className="min-h-[85vh] flex items-center justify-center px-4 py-10">
-        <div className="bg-white rounded-3xl p-6 sm:p-9 max-w-lg w-full border border-slate-200/80 shadow-2xl space-y-6">
+        <div className="bg-white rounded-2xl p-6 sm:p-8 max-w-lg w-full border border-slate-200 shadow-sm space-y-6">
           <div className="text-center">
-            <div className="w-14 h-14 bg-gradient-to-tr from-brand-700 to-brand-500 rounded-2xl flex items-center justify-center text-white mx-auto mb-3 shadow-lg shadow-brand-500/30">
-              <Car className="w-8 h-8 stroke-[2.2]" />
+            <div className="w-12 h-12 bg-brand-600 rounded-xl flex items-center justify-center text-white mx-auto mb-3">
+              <Car className="w-7 h-7 stroke-[2.2]" />
             </div>
             <h1 className="text-2xl font-black text-slate-900">Driver Partner Sign-Up</h1>
             <p className="text-xs text-slate-500 mt-1">
@@ -402,13 +406,13 @@ export const DriverRegisterPage: React.FC = () => {
     );
   }
 
-  // State 2: Signed in with Google & Already Approved!
+  // State 2: Signed in with Mobile OTP & Already Approved!
   if (existingDriverStatus?.status === 'Approved') {
     return (
       <div className="min-h-[85vh] flex items-center justify-center px-4 py-12">
-        <div className="bg-white rounded-3xl p-8 max-w-lg w-full border border-emerald-200 shadow-2xl text-center space-y-6">
-          <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
-            <CheckCircle2 className="w-10 h-10 stroke-[2.5]" />
+        <div className="bg-white rounded-2xl p-7 max-w-lg w-full border border-emerald-200 shadow-sm text-center space-y-5">
+          <div className="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-8 h-8 stroke-[2.5]" />
           </div>
           <div>
             <h1 className="text-2xl font-black text-slate-900">Driver Account Approved!</h1>
@@ -532,14 +536,14 @@ export const DriverRegisterPage: React.FC = () => {
   }
 
   return (
-    <div className="min-h-[85vh] py-10 px-4">
-      <div className="max-w-2xl mx-auto bg-white rounded-3xl p-6 sm:p-10 border border-slate-200/80 shadow-2xl space-y-8">
-        
+    <div className="min-h-[85vh] py-8 px-4">
+      <div className="max-w-2xl mx-auto bg-white rounded-2xl p-5 sm:p-8 border border-slate-200 shadow-sm space-y-6">
+
         {/* Header */}
-        <div className="text-center pb-6 border-b border-slate-100 space-y-4">
+        <div className="text-center pb-5 border-b border-slate-100 space-y-3">
           <div>
-            <div className="w-14 h-14 bg-gradient-to-tr from-brand-700 to-brand-500 rounded-2xl flex items-center justify-center text-white mx-auto mb-3 shadow-lg shadow-brand-500/30">
-              <Car className="w-8 h-8 stroke-[2.2]" />
+            <div className="w-12 h-12 bg-brand-600 rounded-xl flex items-center justify-center text-white mx-auto mb-3">
+              <Car className="w-7 h-7 stroke-[2.2]" />
             </div>
             <h1 className="text-2xl font-black text-slate-900">Driver Partner Onboarding</h1>
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
@@ -589,7 +593,7 @@ export const DriverRegisterPage: React.FC = () => {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          
+
           {/* Section 1: Basic Information */}
           <div className="space-y-4">
             <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-2">
@@ -684,11 +688,10 @@ export const DriverRegisterPage: React.FC = () => {
                       type="button"
                       key={locality}
                       onClick={() => setFormData({ ...formData, livingArea: locality, area: locality })}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
-                        formData.livingArea === locality
-                          ? 'bg-brand-600 text-white border-brand-600'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                      }`}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${formData.livingArea === locality
+                        ? 'bg-brand-600 text-white border-brand-600'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
                     >
                       {locality}
                     </button>
@@ -751,11 +754,10 @@ export const DriverRegisterPage: React.FC = () => {
                     type="button"
                     key={srv}
                     onClick={() => toggleSelection(selectedServices, srv, setSelectedServices)}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all text-left flex items-center justify-between ${
-                      active
-                        ? 'bg-brand-600 text-white border-brand-600 shadow-sm'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all text-left flex items-center justify-between ${active
+                      ? 'bg-brand-600 text-white border-brand-600 shadow-sm'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
                   >
                     <span>{srv}</span>
                     {active && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
@@ -779,11 +781,10 @@ export const DriverRegisterPage: React.FC = () => {
                     type="button"
                     key={v}
                     onClick={() => toggleSelection(selectedVehicles, v, setSelectedVehicles)}
-                    className={`py-2 px-4 rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
-                      active
-                        ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
+                    className={`py-2 px-4 rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${active
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
                   >
                     <span>{v}</span>
                     {active && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
@@ -807,11 +808,10 @@ export const DriverRegisterPage: React.FC = () => {
                     type="button"
                     key={lang}
                     onClick={() => toggleSelection(selectedLanguages, lang, setSelectedLanguages)}
-                    className={`py-2 px-3.5 rounded-xl text-xs font-bold border transition-all ${
-                      active
-                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
+                    className={`py-2 px-3.5 rounded-xl text-xs font-bold border transition-all ${active
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
                   >
                     {lang}
                   </button>
@@ -833,7 +833,7 @@ export const DriverRegisterPage: React.FC = () => {
             </div>
 
             <div className="space-y-4">
-              
+
               {/* 1. Profile Photo Selfie */}
               <div className="bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200 hover:border-brand-300 transition-colors">
                 <div className="flex items-center justify-between mb-3">

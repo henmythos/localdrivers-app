@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         // Must register custom plugins before super.onCreate initializes the Capacitor Bridge
         registerPlugin(NativePhoneAuthPlugin.class);
         registerPlugin(NativeNotificationsPlugin.class);
+        registerPlugin(NativeLocationPlugin.class);
         super.onCreate(savedInstanceState);
     }
 
@@ -22,6 +23,7 @@ public class MainActivity extends BridgeActivity {
             WebSettings settings = webView.getSettings();
             settings.setDomStorageEnabled(true);
             settings.setJavaScriptEnabled(true);
+            settings.setGeolocationEnabled(true);
             settings.setJavaScriptCanOpenWindowsAutomatically(true);
             settings.setSupportMultipleWindows(false); // Keep popups & OAuth inside app WebView
             settings.setCacheMode(WebSettings.LOAD_DEFAULT);

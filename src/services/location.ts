@@ -1,7 +1,34 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { UserLocation } from '../types';
 import { DEFAULT_HYDERABAD_LOCATION } from './database';
 
 const LOCATION_STORAGE_KEY = 'localdrivers_user_location';
+const LOCATION_PERMISSION_GRANTED_KEY = 'localdrivers_location_granted';
+
+interface NativeLocationPluginInterface {
+  checkStatus(): Promise<{ granted: boolean; servicesEnabled: boolean }>;
+  requestAndGetLocation(): Promise<{
+    granted: boolean;
+    servicesEnabled?: boolean;
+    status?: string;
+    latitude?: number;
+    longitude?: number;
+    accuracy?: number;
+    error?: string;
+  }>;
+  openLocationSettings(): Promise<void>;
+  openAppSettings(): Promise<void>;
+}
+
+const NativeLocation = registerPlugin<NativeLocationPluginInterface>('NativeLocation');
+
+export type DetectLocationResult =
+  | { ok: true; location: UserLocation }
+  | {
+      ok: false;
+      reason: 'denied' | 'gps_disabled' | 'unavailable' | 'unsupported';
+      message: string;
+    };
 
 export const HYDERABAD_POPULAR_AREAS: { name: string; area: string; address: string; lat: number; lng: number }[] = [
   {
@@ -221,10 +248,164 @@ export const locationService = {
     return {
       latitude: lat,
       longitude: lng,
-      address: `Captured GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
-      area: 'Hyderabad Near You',
-      city: 'Hyderabad',
+      address: `Present Location (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
+      area: 'Current Area',
+      city: 'Present Location',
       isFallback: false,
     };
+  },
+
+  wasLocationPermissionGrantedBefore(): boolean {
+    try {
+      return localStorage.getItem(LOCATION_PERMISSION_GRANTED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  },
+
+  markLocationPermissionGranted(): void {
+    try {
+      localStorage.setItem(LOCATION_PERMISSION_GRANTED_KEY, '1');
+    } catch {}
+  },
+
+  async checkLocationPermissionAsync(): Promise<'granted' | 'prompt' | 'denied' | 'gps_disabled' | 'unsupported'> {
+    if (typeof window === 'undefined') return 'unsupported';
+
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const res = await NativeLocation.checkStatus();
+        if (!res.granted) return 'prompt';
+        if (!res.servicesEnabled) return 'gps_disabled';
+        return 'granted';
+      } catch {
+        // Fallback to browser check if plugin unavailable
+      }
+    }
+
+    if (!('geolocation' in navigator)) return 'unsupported';
+
+    if ('permissions' in navigator && typeof navigator.permissions?.query === 'function') {
+      try {
+        const status = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+        if (status.state === 'granted') return 'granted';
+        if (status.state === 'denied') return 'denied';
+        return 'prompt';
+      } catch {}
+    }
+
+    return 'prompt';
+  },
+
+  async detectPresentLocationAsync(): Promise<DetectLocationResult> {
+    if (typeof window === 'undefined') {
+      return {
+        ok: false,
+        reason: 'unsupported',
+        message: 'Location detection requires a browser or mobile device.',
+      };
+    }
+
+    // 1. Native Android Capacitor path
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const nativeRes = await NativeLocation.requestAndGetLocation();
+        if (!nativeRes.granted) {
+          return {
+            ok: false,
+            reason: 'denied',
+            message: nativeRes.error || 'Location permission is mandatory to find drivers near you. Please allow Location access.',
+          };
+        }
+        if (nativeRes.servicesEnabled === false) {
+          return {
+            ok: false,
+            reason: 'gps_disabled',
+            message: nativeRes.error || 'Please turn on your phone GPS / Location services and tap Retry.',
+          };
+        }
+        if (
+          typeof nativeRes.latitude === 'number' &&
+          typeof nativeRes.longitude === 'number' &&
+          (nativeRes.latitude !== 0 || nativeRes.longitude !== 0)
+        ) {
+          const loc = await this.reverseGeocode(nativeRes.latitude, nativeRes.longitude);
+          this.saveLocation(loc);
+          this.markLocationPermissionGranted();
+          return { ok: true, location: loc };
+        }
+        return {
+          ok: false,
+          reason: 'unavailable',
+          message: nativeRes.error || 'Unable to read GPS signal yet. Please ensure GPS is on and tap Retry.',
+        };
+      } catch {
+        // Fall through to WebView navigator.geolocation if native bridge isn't present
+      }
+    }
+
+    // 2. Standard Website / WebView Geolocation path
+    if (!('geolocation' in navigator)) {
+      return {
+        ok: false,
+        reason: 'unsupported',
+        message: 'Geolocation is not supported by your browser. Please use a modern browser with location support.',
+      };
+    }
+
+    const requestPosition = (highAccuracy: boolean, timeout: number, maximumAge: number) =>
+      new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: highAccuracy,
+          timeout,
+          maximumAge,
+        });
+      });
+
+    try {
+      let position: GeolocationPosition;
+      try {
+        position = await requestPosition(true, 10000, 30000);
+      } catch (firstErr: any) {
+        if (firstErr?.code === 1) throw firstErr; // Permission denied -> don't retry
+        position = await requestPosition(false, 8000, 120000);
+      }
+
+      const loc = await this.reverseGeocode(position.coords.latitude, position.coords.longitude);
+      this.saveLocation(loc);
+      this.markLocationPermissionGranted();
+      return { ok: true, location: loc };
+    } catch (err: any) {
+      if (err?.code === 1) {
+        try { localStorage.removeItem(LOCATION_PERMISSION_GRANTED_KEY); } catch {}
+        return {
+          ok: false,
+          reason: 'denied',
+          message: 'Location permission was blocked. Please allow location access in your browser or device settings and tap Retry.',
+        };
+      }
+      if (err?.code === 2) {
+        return {
+          ok: false,
+          reason: 'unavailable',
+          message: 'Could not determine your current location. Make sure GPS/location is turned on and try again.',
+        };
+      }
+      return {
+        ok: false,
+        reason: 'unavailable',
+        message: 'Location request timed out. Please tap Retry to load your current location.',
+      };
+    }
+  },
+
+  async openNativeLocationSettingsAsync(): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    try { await NativeLocation.openLocationSettings(); } catch {}
+  },
+
+  async openNativeAppSettingsAsync(): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    try { await NativeLocation.openAppSettings(); } catch {}
   },
 };

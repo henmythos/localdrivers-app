@@ -84,7 +84,9 @@ export default async function handler(req: any, res: any) {
             SELECT 
               COUNT(*) as total_bookings,
               COALESCE(SUM(CASE WHEN status = 'Completed' THEN COALESCE(final_fare, estimated_fare, 0) ELSE 0 END), 0) as total_spent,
-              SUM(CASE WHEN status IN ('Pending', 'Accepted', 'Driver Arriving', 'In Progress') THEN 1 ELSE 0 END) as active_bookings
+              SUM(CASE WHEN status IN ('Pending', 'Accepted', 'Driver Arriving', 'In Progress') THEN 1 ELSE 0 END) as active_bookings,
+              SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) as completed_bookings,
+              SUM(CASE WHEN status = 'Cancelled' THEN 1 ELSE 0 END) as cancelled_bookings
             FROM bookings 
             WHERE ${statsFilters.join(' OR ')}
           `,
@@ -106,6 +108,8 @@ export default async function handler(req: any, res: any) {
           totalBookings: Number(stats.total_bookings) || 0,
           totalSpent: Number(stats.total_spent) || 0,
           activeBookings: Number(stats.active_bookings) || 0,
+          completedBookings: Number(stats.completed_bookings) || 0,
+          cancelledBookings: Number(stats.cancelled_bookings) || 0,
           createdAt: String(row.created_at || ''),
           updatedAt: String(row.updated_at || ''),
         },

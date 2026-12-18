@@ -4,6 +4,7 @@
 
 import { GeoLocation } from '../types';
 import { HYDERABAD_LANDMARKS, calculateStraightLineDistance } from './routing';
+import { locationService } from './location';
 
 export class GpsService {
   // Capture current coordinates at explicit trigger events (Start Trip, End Trip, Go Online)
@@ -12,48 +13,33 @@ export class GpsService {
   ): Promise<GeoLocation> {
     const timestamp = new Date().toISOString();
 
-    if (!('geolocation' in navigator)) {
+    try {
+      const detected = await locationService.detectPresentLocationAsync();
+      if (detected.ok) {
+        const lat = Number(detected.location.latitude.toFixed(5));
+        const lng = Number(detected.location.longitude.toFixed(5));
+        const resolvedAddress = this.resolveNearestHyderabadArea(lat, lng);
+        return {
+          latitude: lat,
+          longitude: lng,
+          address: `${resolvedAddress} (GPS: ${lat}, ${lng})`,
+          recordedAt: timestamp,
+          source: 'gps',
+        };
+      }
+
       return {
         latitude: 0,
         longitude: 0,
-        address: 'Geolocation is not supported by this browser/device',
+        address: `${detected.message} (${eventLabel})`,
         recordedAt: timestamp,
         source: 'unavailable',
       };
-    }
-
-    try {
-      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true,
-          timeout: 10000,
-          maximumAge: 60000, // Accepts cached location within 1 minute
-        });
-      });
-
-      const lat = Number(position.coords.latitude.toFixed(5));
-      const lng = Number(position.coords.longitude.toFixed(5));
-
-      // Resolve nearest landmark or area name for human readability
-      const resolvedAddress = this.resolveNearestHyderabadArea(lat, lng);
-
-      return {
-        latitude: lat,
-        longitude: lng,
-        address: `${resolvedAddress} (GPS: ${lat}, ${lng})`,
-        recordedAt: timestamp,
-        source: 'gps',
-      };
-    } catch (err: any) {
-      let message = 'GPS location permission denied or unavailable';
-      if (err.code === 1) message = 'GPS location permission was denied by user';
-      if (err.code === 2) message = 'Location unavailable or GPS signal lost';
-      if (err.code === 3) message = 'Location request timed out';
-
+    } catch {
       return {
         latitude: 0,
         longitude: 0,
-        address: `${message} (${eventLabel})`,
+        address: `Location unavailable (${eventLabel})`,
         recordedAt: timestamp,
         source: 'unavailable',
       };

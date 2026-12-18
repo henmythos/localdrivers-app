@@ -9,7 +9,7 @@ import { Driver, UserLocation, ServiceCategory, TripStop } from '../types';
 import { driversService } from '../services/drivers';
 import { dbService } from '../services/database';
 import { gpsService } from '../services/gps';
-import { locationService, buildGoogleMapsLocationUrl } from '../services/location';
+import { locationService } from '../services/location';
 import { faresService, PlatformFares } from '../services/fares';
 import { DriverCard } from '../components/driver/DriverCard';
 import { BookingModal } from '../components/booking/BookingModal';
@@ -185,12 +185,17 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
         <div className="max-w-5xl mx-auto">
           
           {/* Banner Graphic matching Hyderabad theme */}
-          <div className="relative rounded-3xl overflow-hidden shadow-lg border border-slate-200/60 bg-white">
-            <img
-              src="/charminar-banner.png"
-              alt="Hyderabad Drivers at Your Service"
-              className="w-full h-40 sm:h-52 md:h-60 object-cover object-right"
-            />
+          <div className="relative rounded-3xl overflow-hidden shadow-sm border border-slate-200 bg-white">
+            <picture>
+              <source srcSet="/charminar-banner.jpg" type="image/jpeg" />
+              <img
+                src="/charminar-banner.png"
+                alt="Hyderabad Drivers at Your Service"
+                loading="eager"
+                decoding="async"
+                className="w-full h-40 sm:h-52 md:h-60 object-cover object-right"
+              />
+            </picture>
 
             {/* Banner Content Overlay */}
             <div className="absolute inset-0 bg-gradient-to-r from-white/95 via-white/85 to-transparent p-5 sm:p-7 flex flex-col justify-center max-w-lg">
@@ -340,7 +345,9 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
             {/* Option 1: Now / In City */}
             <button
               type="button"
-              onClick={() => setTripType('city')}
+              onClick={() => {
+                setTripType('city');
+              }}
               className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer ${
                 tripType === 'city'
                   ? 'border-brand-600 bg-brand-600 text-white'
@@ -391,7 +398,12 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
             {/* Option 2: For Later / OutStation */}
             <button
               type="button"
-              onClick={() => setTripType('outstation')}
+              onClick={() => {
+                setTripType('outstation');
+                if (pickupTime.includes('ASAP')) {
+                  setPickupTime('10:00');
+                }
+              }}
               className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer ${
                 tripType === 'outstation'
                   ? 'border-brand-600 bg-brand-600 text-white'
@@ -467,43 +479,17 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
           {/* Locations & Timing Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             
-              {/* Pickup Location with 1-Tap Live GPS Capture & Auto Google Maps Link */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-700">
-                  Pickup Location & Time
-                </label>
-                <button
-                  type="button"
-                  onClick={handleUseGps}
-                  disabled={isGpsLoading}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black transition-colors cursor-pointer shadow-xs"
-                  title="Capture Current GPS Location & Generate Google Maps Pickup Link"
-                >
-                  <Navigation className={`w-3 h-3 ${isGpsLoading ? 'animate-spin' : ''}`} />
-                  <span>{isGpsLoading ? 'Capturing GPS...' : 'Capture Live Location'}</span>
-                </button>
-              </div>
-
+              {/* Pickup Location with Single Clean GPS Option */}
+            <div className="space-y-2">
               {gpsSuccessMessage && (
-                <div className="p-2 bg-emerald-50 rounded-xl text-[10px] font-extrabold text-emerald-800 border border-emerald-200 flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>{gpsSuccessMessage} — Google Maps Link Ready</span>
-                  </span>
-                  <a
-                    href={buildGoogleMapsLocationUrl(pickupCoords.latitude, pickupCoords.longitude, pickupLocation)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline text-emerald-900 shrink-0"
-                  >
-                    Preview ↗
-                  </a>
+                <div className="p-2 bg-emerald-50 rounded-xl text-[10px] font-bold text-emerald-800 border border-emerald-200 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>{gpsSuccessMessage}</span>
                 </div>
               )}
 
               <LocationSearchInput
-                label="Pickup Address or Paste Google Maps Link"
+                label="Pickup Location"
                 value={pickupLocation}
                 onChange={setPickupLocation}
                 onSelectLocation={point => {
@@ -514,18 +500,8 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
                 isGpsLoading={isGpsLoading}
                 dotColor="emerald"
                 showQuickPicks={false}
-                placeholder="Capture GPS, search area, or paste Google Maps link..."
+                placeholder="Search pickup area, landmark, or paste Google Maps link..."
               />
-
-              <a
-                href={buildGoogleMapsLocationUrl(pickupCoords.latitude, pickupCoords.longitude, pickupLocation)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-brand-700 hover:underline pt-0.5"
-              >
-                <MapPin className="w-3 h-3 text-emerald-600" />
-                <span>Generated Google Maps Pickup Link ↗</span>
-              </a>
 
               {/* Time Selector */}
               {tripType === 'city' ? (
@@ -539,7 +515,7 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
                         : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    ⚡ Instant (15 Mins)
+                    Instant ASAP (15 Mins)
                   </button>
                   <button
                     type="button"
@@ -554,18 +530,28 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="grid grid-cols-3 gap-2 pt-1">
                   <div>
-                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">Start Date</label>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">Pickup Date</label>
                     <input
                       type="date"
                       value={tripDate}
+                      min={todayStr}
                       onChange={e => setTripDate(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                      className="w-full px-2 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">Trip Days</label>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">Pickup Time</label>
+                    <input
+                      type="time"
+                      value={pickupTime.includes(':') ? pickupTime : '10:00'}
+                      onChange={e => setPickupTime(e.target.value || '10:00')}
+                      className="w-full px-2 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">Duration</label>
                     <div className="flex items-center gap-1">
                       {[1, 2, 3].map(d => (
                         <button
@@ -574,7 +560,7 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
                           onClick={() => setOutstationDays(d)}
                           className={`flex-1 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                             outstationDays === d
-                              ? 'border-indigo-600 bg-indigo-50 text-indigo-900 font-black'
+                              ? 'border-brand-600 bg-brand-50 text-brand-900 font-black'
                               : 'border-slate-200 bg-slate-50 text-slate-700'
                           }`}
                         >
@@ -895,6 +881,7 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({ userLocation, onRequ
       {selectedDriverForBooking && (
         <BookingModal
           driver={selectedDriverForBooking}
+          eligibleDrivers={displayedDrivers}
           preselectedService={tripType === 'outstation' ? 'Outstation Driver' : 'City Driver'}
           initialUserLocation={userLocation}
           initialPickup={pickupLocation}

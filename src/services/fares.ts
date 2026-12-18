@@ -30,6 +30,10 @@ export const DEFAULT_PLATFORM_FARES: PlatformFares = {
   adminUpiId: 'localdrivers.in@okaxis',
 };
 
+let lastLiveFaresFetchMs = 0;
+let cachedLiveFaresPromise: Promise<PlatformFares> | null = null;
+const FARES_TTL_MS = 60_000;
+
 export const faresService = {
   getCachedFares(): PlatformFares {
     const cfg = dbService.getAdminPricingConfig();
@@ -97,15 +101,31 @@ export const faresService = {
     return merged;
   },
 
-  async getLiveFaresAsync(): Promise<PlatformFares> {
-    const res = await apiClient.get<{ success: boolean; fares?: Partial<PlatformFares> }>('/api/fares', {
-      fallbackErrorMessage: 'Could not load live platform fares.',
-    });
-
-    if (res.success && res.data?.fares) {
-      return this.applyFaresLocally(res.data.fares);
+  async getLiveFaresAsync(forceRefresh = false): Promise<PlatformFares> {
+    const now = Date.now();
+    if (!forceRefresh && lastLiveFaresFetchMs > 0 && now - lastLiveFaresFetchMs < FARES_TTL_MS) {
+      return this.getCachedFares();
     }
-    return this.getCachedFares();
+    if (!forceRefresh && cachedLiveFaresPromise) {
+      return cachedLiveFaresPromise;
+    }
+
+    cachedLiveFaresPromise = apiClient
+      .get<{ success: boolean; fares?: Partial<PlatformFares> }>('/api/fares', {
+        fallbackErrorMessage: 'Could not load live platform fares.',
+      })
+      .then((res) => {
+        lastLiveFaresFetchMs = Date.now();
+        if (res.success && res.data?.fares) {
+          return this.applyFaresLocally(res.data.fares);
+        }
+        return this.getCachedFares();
+      })
+      .finally(() => {
+        cachedLiveFaresPromise = null;
+      });
+
+    return cachedLiveFaresPromise;
   },
 
   async updateLiveFaresAsync(

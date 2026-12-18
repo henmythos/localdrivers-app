@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate } from 'react-router-dom';
-import { 
-  Power, ShieldCheck, Star, Calendar, Clock, MapPin, Navigation, 
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import {
+  Power, ShieldCheck, Star, Calendar, Clock, MapPin, Navigation,
   CheckCircle2, XCircle, LogOut, AlertTriangle, CreditCard, ExternalLink, RefreshCw,
   Phone, Lock, Car, MessageSquare, Play, Square, Compass, X, Bell, Volume2
 } from 'lucide-react';
@@ -25,7 +25,7 @@ function playDispatchAlertSound() {
     if (!AudioContextClass) return;
     const ctx = new AudioContextClass();
     if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
+      ctx.resume().catch(() => { });
     }
 
     const t = ctx.currentTime;
@@ -76,7 +76,7 @@ function triggerDeviceAlert(booking: Booking) {
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
     try {
       navigator.vibrate([300, 150, 300, 150, 450]);
-    } catch {}
+    } catch { }
   }
 
   if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
@@ -86,12 +86,18 @@ function triggerDeviceAlert(booking: Booking) {
         icon: '/favicon.ico',
         tag: `ld-booking-${booking.id}`,
       });
-    } catch {}
+    } catch { }
   }
 }
 
 export const DriverDashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const routeSection = location.pathname.startsWith('/driver/requests')
+    ? 'requests'
+    : location.pathname.startsWith('/driver/bookings')
+      ? 'bookings'
+      : 'overview';
   const [driver, setDriver] = useState<Driver | null>(null);
   const [driverBookings, setDriverBookings] = useState<Booking[]>([]);
   const [paymentSuccessMsg, setPaymentSuccessMsg] = useState<string | null>(null);
@@ -199,7 +205,7 @@ export const DriverDashboardPage: React.FC = () => {
 
     // Ask notification permission if not yet decided
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission().catch(() => {});
+      Notification.requestPermission().catch(() => { });
     }
 
     const unsubscribe = dbService.subscribe(() => {
@@ -211,8 +217,9 @@ export const DriverDashboardPage: React.FC = () => {
       setNowTimestamp(Date.now());
     }, 1000);
 
-    // 3-second live server polling for rapid customer dispatch detection
+    // 3-second live server polling for rapid customer dispatch detection (skip when backgrounded)
     const pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const state = authService.getAuthState();
       if (state.driver?.id) {
         bookingsService.getDriverBookingsAsync(state.driver.id).then(freshBookings => {
@@ -226,7 +233,7 @@ export const DriverDashboardPage: React.FC = () => {
             });
             prevPendingIdsRef.current = new Set(pending.map(b => b.id));
           }
-        }).catch(() => {});
+        }).catch(() => { });
       }
     }, 3000);
 
@@ -296,7 +303,7 @@ export const DriverDashboardPage: React.FC = () => {
       if (nextState) {
         try {
           geo = await gpsService.captureEventLocation('Driver Online');
-        } catch {}
+        } catch { }
       }
 
       // Persist to server database first
@@ -534,7 +541,7 @@ export const DriverDashboardPage: React.FC = () => {
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 md:pb-12">
-      
+
       {/* Top Banner & Online Toggle */}
       <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-soft mb-6">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -555,7 +562,7 @@ export const DriverDashboardPage: React.FC = () => {
                   <ShieldCheck className="w-5 h-5 text-emerald-600" />
                 )}
               </div>
-              
+
               <div className="flex items-center gap-2 mt-1">
                 {isHold ? (
                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-red-100 text-red-800 border border-red-200">
@@ -587,13 +594,12 @@ export const DriverDashboardPage: React.FC = () => {
             <button
               onClick={handleToggleOnline}
               disabled={isHold}
-              className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-extrabold shadow-md transition-all ${
-                isHold
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-extrabold shadow-md transition-all ${isHold
                   ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
                   : driver.isOnline
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  : 'bg-slate-800 hover:bg-slate-900 text-slate-200'
-              }`}
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-slate-800 hover:bg-slate-900 text-slate-200'
+                }`}
             >
               <Power className={`w-4 h-4 ${driver.isOnline && !isHold ? 'animate-pulse' : ''}`} />
               <span>{isHold ? 'ON HOLD' : driver.isOnline ? 'ONLINE (Active)' : 'OFFLINE'}</span>
@@ -616,6 +622,48 @@ export const DriverDashboardPage: React.FC = () => {
           <span>{paymentSuccessMsg}</span>
         </div>
       )}
+
+      {/* Driver Navigation Section Tabs */}
+      <div className="flex items-center gap-2 mb-6 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => navigate('/driver/dashboard')}
+          className={`px-4 py-2 rounded-xl text-xs font-extrabold border transition-colors shrink-0 ${routeSection === 'overview'
+              ? 'bg-brand-600 text-white border-brand-600'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+        >
+          Overview
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/driver/requests')}
+          className={`px-4 py-2 rounded-xl text-xs font-extrabold border transition-colors shrink-0 flex items-center gap-1.5 ${routeSection === 'requests'
+              ? 'bg-brand-600 text-white border-brand-600'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+        >
+          <span>Incoming Requests</span>
+          {pendingRequests.length > 0 && (
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${routeSection === 'requests' ? 'bg-white text-brand-700' : 'bg-emerald-100 text-emerald-800'}`}>
+              {pendingRequests.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/driver/bookings')}
+          className={`px-4 py-2 rounded-xl text-xs font-extrabold border transition-colors shrink-0 flex items-center gap-1.5 ${routeSection === 'bookings'
+              ? 'bg-brand-600 text-white border-brand-600'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+        >
+          <span>Trips &amp; Earnings</span>
+          <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${routeSection === 'bookings' ? 'bg-white text-brand-700' : 'bg-slate-100 text-slate-700'}`}>
+            {activeBookings.length + completedTrips.length}
+          </span>
+        </button>
+      </div>
 
       {/* PLATFORM FEE PAYMENT DUE CARD (Admin Custom Payment Link & UPI ID — Hold lifted by Admin on verification) */}
       {isHold && (() => {
@@ -764,11 +812,10 @@ export const DriverDashboardPage: React.FC = () => {
                     key={srv}
                     type="button"
                     onClick={() => handleTogglePrefService(srv)}
-                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
-                      active
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${active
                         ? 'bg-slate-900 text-white border-slate-900'
                         : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                    }`}
+                      }`}
                   >
                     {srv.replace(' Driver', '')}
                   </button>
@@ -848,7 +895,7 @@ export const DriverDashboardPage: React.FC = () => {
 
               return (
                 <div key={b.id} className="bg-white rounded-3xl p-6 border-2 border-emerald-500/80 shadow-xl space-y-4 relative overflow-hidden">
-                  
+
                   <div className="flex justify-between items-start">
                     <div>
                       <span className="font-mono font-bold text-xs text-brand-700">{b.id}</span>
@@ -1138,13 +1185,12 @@ export const DriverDashboardPage: React.FC = () => {
                   {/* COUNTDOWN PROGRESS BAR */}
                   <div className="absolute top-0 left-0 right-0 h-2 bg-slate-100">
                     <div
-                      className={`h-full transition-all duration-1000 ease-linear ${
-                        remainingSec > 30
+                      className={`h-full transition-all duration-1000 ease-linear ${remainingSec > 30
                           ? 'bg-emerald-500'
                           : remainingSec > 15
-                          ? 'bg-amber-500'
-                          : 'bg-red-500'
-                      }`}
+                            ? 'bg-amber-500'
+                            : 'bg-red-500'
+                        }`}
                       style={{ width: `${progressPct}%` }}
                     />
                   </div>
@@ -1236,6 +1282,66 @@ export const DriverDashboardPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* COMPLETED TRIPS & EARNINGS HISTORY */}
+      {(routeSection === 'bookings' || completedTrips.length > 0) && (
+        <div className="space-y-4 mb-8">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900">Completed Trips &amp; Commission History</h2>
+              <p className="text-xs text-slate-500">
+                Total Earned: <span className="font-bold text-slate-800">₹{totalEarnings}</span> across {completedTrips.length} completed trips
+              </p>
+            </div>
+          </div>
+
+          {completedTrips.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {completedTrips.slice(0, 20).map((b) => {
+                const finalAmt = b.finalFare || b.estimatedFare || 0;
+                const commissionAmt = b.commissionFee || Math.round(finalAmt * 0.10);
+                return (
+                  <div
+                    key={b.id}
+                    className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-mono text-[11px] font-bold text-brand-700">{b.id}</span>
+                        <h4 className="font-extrabold text-slate-900 text-sm truncate">{b.customerName}</h4>
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {b.pickupLocation} → {b.destinationLocation}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-base font-black text-emerald-700">₹{finalAmt}</div>
+                        <span className="text-[10px] font-bold text-slate-500">10% Fee: ₹{commissionAmt}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px]">
+                      <span className={`font-bold px-2 py-0.5 rounded-full ${b.cashCollected ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
+                        {b.cashCollected ? 'Cash Confirmed' : 'Cash Confirmation Pending'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCompletedBillBooking(b)}
+                        className="font-extrabold text-brand-600 hover:underline"
+                      >
+                        View Final Bill
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl p-6 border border-slate-200 text-center">
+              <p className="text-xs font-bold text-slate-700">No completed trips recorded yet.</p>
+              <p className="text-[11px] text-slate-500 mt-1">Completed rides, final fares, and 10% platform commission settlements will appear here.</p>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* START TRIP MODAL */}
       {startTripBooking && createPortal(
@@ -1573,11 +1679,10 @@ export const DriverDashboardPage: React.FC = () => {
                 <label
                   key={reasonOption}
                   onClick={() => setDeclineReason(reasonOption)}
-                  className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-all ${
-                    declineReason === reasonOption
+                  className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-all ${declineReason === reasonOption
                       ? 'border-brand-600 bg-brand-50 text-brand-900 font-black ring-1 ring-brand-500'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
+                    }`}
                 >
                   <input
                     type="radio"

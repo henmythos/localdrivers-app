@@ -14,14 +14,20 @@ export const AdminSettingsPage: React.FC = () => {
   const navigate = useNavigate();
   const [health, setHealth] = useState<HealthSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadHealth = async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const res = await apiClient.get<HealthSummary>('/api/health');
       if (res.success && res.data) {
         setHealth(res.data);
+      } else {
+        setLoadError(res.error || 'Could not retrieve live server health status.');
       }
+    } catch {
+      setLoadError('Unable to reach server health diagnostics.');
     } finally {
       setIsLoading(false);
     }
@@ -40,6 +46,12 @@ export const AdminSettingsPage: React.FC = () => {
         <ArrowLeft className="w-4 h-4" />
         Back to Admin Dashboard
       </button>
+
+      {loadError && (
+        <div className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+          {loadError}
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-4 mb-6">
         <div>

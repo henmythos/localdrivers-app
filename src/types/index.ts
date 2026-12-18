@@ -284,6 +284,8 @@ export interface CustomerProfile {
   totalBookings?: number;
   totalSpent?: number;
   activeBookings?: number;
+  completedBookings?: number;
+  cancelledBookings?: number;
   lastActive?: string;
   joined?: string;
   isGuestRider?: boolean;

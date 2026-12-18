@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { MapPin, Search, Star, ShieldCheck, RotateCcw, SlidersHorizontal, Navigation, Car, Phone } from 'lucide-react';
+import { MapPin, Search, Star, ShieldCheck, RotateCcw, SlidersHorizontal, Navigation, Car, Phone, Loader2 } from 'lucide-react';
 import { Driver, FilterState, UserLocation } from '../types';
 import { driversService } from '../services/drivers';
 import { INITIAL_SERVICES } from '../services/database';
@@ -18,6 +18,7 @@ export const FindDriversPage: React.FC<FindDriversPageProps> = ({ userLocation, 
 
   const [allDrivers, setAllDrivers] = useState<Driver[]>([]);
   const [filteredDrivers, setFilteredDrivers] = useState<Driver[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [selectedDriverForBooking, setSelectedDriverForBooking] = useState<Driver | null>(null);
 
   // Radius options up to 30km
@@ -45,10 +46,13 @@ export const FindDriversPage: React.FC<FindDriversPageProps> = ({ userLocation, 
   }, [searchParams]);
 
   useEffect(() => {
+    setIsLoading(true);
     driversService.getApprovedDriversAsync().then(list => {
       setAllDrivers(list);
     }).catch(() => {
       setAllDrivers(driversService.getApprovedDrivers());
+    }).finally(() => {
+      setIsLoading(false);
     });
   }, []);
 
@@ -290,7 +294,12 @@ export const FindDriversPage: React.FC<FindDriversPageProps> = ({ userLocation, 
 
       {/* DRIVERS LIST (DISTANCE SORTED) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {filteredDrivers.length > 0 ? (
+        {isLoading ? (
+          <div className="col-span-full py-16 text-center bg-white rounded-2xl border border-slate-200 shadow-xs">
+            <Loader2 className="w-8 h-8 text-brand-600 animate-spin mx-auto mb-3" />
+            <p className="text-xs font-bold text-slate-600">Loading available drivers near {userLocation.area || 'Hyderabad'}...</p>
+          </div>
+        ) : filteredDrivers.length > 0 ? (
           filteredDrivers.map(driver => (
             <DriverCard
               key={driver.id}
@@ -346,8 +355,16 @@ export const FindDriversPage: React.FC<FindDriversPageProps> = ({ userLocation, 
       {selectedDriverForBooking && (
         <BookingModal
           driver={selectedDriverForBooking}
+          eligibleDrivers={filteredDrivers}
           onClose={() => setSelectedDriverForBooking(null)}
-          onBookingComplete={(b) => console.log('Booking completed:', b)}
+          onBookingComplete={(b) => {
+            setSelectedDriverForBooking(null);
+            if (b?.id) {
+              navigate(`/bookings/${b.id}`);
+            } else {
+              navigate('/bookings');
+            }
+          }}
         />
       )}
     </div>

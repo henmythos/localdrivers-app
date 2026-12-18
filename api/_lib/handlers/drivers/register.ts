@@ -153,44 +153,54 @@ export default async function handler(req: any, res: any) {
       isUpdate = true;
     }
 
-    // 3. Process Profile Photo & Documents
-    let savedPhotoUrl = photo;
-    if (photo && photo.startsWith('data:')) {
-      const parsed = parseDataUrl(photo);
-      if (parsed) {
-        const ext = parsed.contentType.split('/')[1] || 'jpg';
-        const key = `driver-photos/${driverId}-selfie.${ext}`;
-        const upload = await uploadFileBuffer(key, parsed.buffer, parsed.contentType);
-        savedPhotoUrl = upload.url;
-      }
-    }
-
-    const processedDocuments: Array<{ id: string; type: string; status: string; url: string; uploadedAt: string }> = [];
-
-    for (let i = 0; i < documents.length; i++) {
-      const doc = documents[i];
-      let docUrl = doc.url || '';
-
-      if (docUrl && docUrl.startsWith('data:')) {
-        const parsed = parseDataUrl(docUrl);
+    // 3. Process Profile Photo & Documents concurrently for fast mobile uploads
+    const uploadTimestamp = new Date().toISOString();
+    const photoUploadPromise = (async () => {
+      if (photo && photo.startsWith('data:')) {
+        const parsed = parseDataUrl(photo);
         if (parsed) {
           const ext = parsed.contentType.split('/')[1] || 'jpg';
-          const cleanDocType = (doc.type || `doc-${i}`).replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
-          const key = `driver-documents/${driverId}-${cleanDocType}.${ext}`;
+          const key = `driver-photos/${driverId}-selfie.${ext}`;
           const upload = await uploadFileBuffer(key, parsed.buffer, parsed.contentType);
-          docUrl = upload.url;
+          return upload.url;
         }
       }
+      return photo || '';
+    })();
 
-      const docId = doc.id || `doc-${driverId}-${i + 1}`;
-      processedDocuments.push({
-        id: docId,
-        type: doc.type,
-        status: 'Under Review',
-        url: docUrl,
-        uploadedAt: new Date().toISOString(),
-      });
-    }
+    const savedPhotoUrl = await photoUploadPromise;
+
+    const docList: Array<{ id?: string; type?: string; url?: string }> = Array.isArray(documents) ? documents : [];
+    const processedDocuments = await Promise.all(
+      docList.map(async (doc, i: number) => {
+        let docUrl = doc.url || '';
+
+        if (docUrl && docUrl.startsWith('data:')) {
+          // Avoid uploading identical selfie twice when Profile Photo Selfie matches main photo
+          if (doc.type === 'Profile Photo Selfie' && photo && docUrl === photo && savedPhotoUrl && !savedPhotoUrl.startsWith('data:')) {
+            docUrl = savedPhotoUrl;
+          } else {
+            const parsed = parseDataUrl(docUrl);
+            if (parsed) {
+              const ext = parsed.contentType.split('/')[1] || 'jpg';
+              const cleanDocType = (doc.type || `doc-${i}`).replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
+              const key = `driver-documents/${driverId}-${cleanDocType}.${ext}`;
+              const upload = await uploadFileBuffer(key, parsed.buffer, parsed.contentType);
+              docUrl = upload.url;
+            }
+          }
+        }
+
+        const docId = doc.id || `doc-${driverId}-${i + 1}`;
+        return {
+          id: docId,
+          type: doc.type || 'Document',
+          status: 'Under Review',
+          url: docUrl,
+          uploadedAt: uploadTimestamp,
+        };
+      })
+    );
 
     // Ensure photo selfie is in documents list
     if (savedPhotoUrl && !processedDocuments.some(d => d.type === 'Profile Photo Selfie')) {
@@ -199,7 +209,7 @@ export default async function handler(req: any, res: any) {
         type: 'Profile Photo Selfie',
         status: 'Under Review',
         url: savedPhotoUrl,
-        uploadedAt: new Date().toISOString(),
+        uploadedAt: uploadTimestamp,
       });
     }
 

@@ -1,15 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { 
-  User, Mail, Phone, MapPin, Calendar, Clock, ShieldCheck, 
-  Car, ArrowRight, CheckCircle2, ChevronRight, AlertCircle, 
-  LogOut, Edit3, Save, RefreshCw, Star 
+import {
+  User, Mail, Phone, MapPin, Calendar, Clock, ShieldCheck,
+  Car, ArrowRight, CheckCircle2, ChevronRight, AlertCircle,
+  LogOut, Edit3, Save, RefreshCw, Star
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { PhoneOtpAuthBox } from '../../components/common/PhoneOtpAuthBox';
 import { customerService } from '../../services/customer';
 import { bookingsService } from '../../services/bookings';
 import { CustomerProfile, Booking } from '../../types';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../../utils/avatar';
 
 export const CustomerProfilePage: React.FC = () => {
   const navigate = useNavigate();
@@ -49,8 +50,8 @@ export const CustomerProfilePage: React.FC = () => {
               localStorage.setItem('localdrivers_verified_customer_phone', res.customer.phone);
             }
           }
-        }).catch(() => {});
-      }).catch(() => {});
+        }).catch(() => { });
+      }).catch(() => { });
 
       bookingsService.getBookingsByCustomerPhoneAsync(verifiedPhone).then(pbkgs => {
         setRecentBookings(pbkgs || []);
@@ -141,14 +142,29 @@ export const CustomerProfilePage: React.FC = () => {
   const displayName = profile?.name || user?.fullName || 'Customer';
   const avatar = user?.imageUrl || profile?.avatarUrl;
 
-  const totalTrips = profile?.totalBookings || recentBookings.length;
-  const completedTrips = recentBookings.filter(b => b.status === 'Completed').length;
-  const totalSpent = profile?.totalSpent || recentBookings.reduce((sum, b) => b.status === 'Completed' ? sum + (b.finalFare || b.estimatedFare) : sum, 0);
+  const hasLoadedList = recentBookings.length > 0;
+  const totalTrips = hasLoadedList ? recentBookings.length : (profile?.totalBookings ?? 0);
+  const completedTrips = hasLoadedList
+    ? recentBookings.filter(b => b.status === 'Completed').length
+    : (profile?.completedBookings ?? 0);
+  const cancelledTrips = hasLoadedList
+    ? recentBookings.filter(b => b.status === 'Cancelled').length
+    : (profile?.cancelledBookings ?? 0);
+  const activeTrips = hasLoadedList
+    ? recentBookings.filter(b => ['Pending', 'Accepted', 'Driver Arriving', 'In Progress'].includes(b.status)).length
+    : (profile?.activeBookings ?? 0);
+  // Only completed trips contribute to totalSpent; cancelled/unpaid bookings are excluded
+  const totalSpent = hasLoadedList
+    ? recentBookings.reduce(
+        (sum, b) => (b.status === 'Completed' ? sum + (b.finalFare ?? b.estimatedFare ?? 0) : sum),
+        0
+      )
+    : (profile?.totalSpent ?? 0);
 
   return (
     <div className="min-h-screen bg-slate-50 py-8 px-4 sm:px-6 lg:px-8 pb-24 md:pb-12">
       <div className="max-w-4xl mx-auto space-y-6">
-        
+
         {/* Profile Card Header */}
         <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-soft">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
@@ -205,7 +221,7 @@ export const CustomerProfilePage: React.FC = () => {
 
           {/* Contact Details & Driver Pickup Phone */}
           <div className="mt-6 pt-6 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-4">
-            
+
             {/* Phone Card */}
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
               <div className="flex items-center justify-between mb-2">
@@ -284,28 +300,31 @@ export const CustomerProfilePage: React.FC = () => {
         </div>
 
         {/* Lifetime Statistics Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Total Bookings</span>
             <span className="text-2xl font-black text-slate-900 mt-1 block">{totalTrips}</span>
-            <span className="text-[10px] text-slate-400">Lifetime trips</span>
+            <span className="text-[10px] text-slate-400">All requests</span>
           </div>
-          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Completed</span>
             <span className="text-2xl font-black text-emerald-600 mt-1 block">{completedTrips}</span>
-            <span className="text-[10px] text-slate-400">Successfully ended</span>
+            <span className="text-[10px] text-slate-400">Finished trips</span>
           </div>
-          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Active</span>
+            <span className="text-2xl font-black text-amber-600 mt-1 block">{activeTrips}</span>
+            <span className="text-[10px] text-slate-400">In-progress / waiting</span>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Cancelled</span>
+            <span className="text-2xl font-black text-slate-600 mt-1 block">{cancelledTrips}</span>
+            <span className="text-[10px] text-slate-400">₹0 spent</span>
+          </div>
+          <div className="col-span-2 sm:col-span-1 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Total Spent</span>
             <span className="text-2xl font-black text-brand-600 mt-1 block">₹{totalSpent}</span>
-            <span className="text-[10px] text-slate-400">Includes taxes & fees</span>
-          </div>
-          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Active Rides</span>
-            <span className="text-2xl font-black text-amber-600 mt-1 block">
-              {recentBookings.filter(b => ['Pending', 'Accepted', 'Driver Arriving', 'In Progress'].includes(b.status)).length}
-            </span>
-            <span className="text-[10px] text-slate-400">In-progress or waiting</span>
+            <span className="text-[10px] text-slate-400">Completed rides only</span>
           </div>
         </div>
 
@@ -350,7 +369,8 @@ export const CustomerProfilePage: React.FC = () => {
                 >
                   <div className="flex items-start gap-3 min-w-0">
                     <img
-                      src={b.driverPhoto || '/default-driver.png'}
+                      src={resolveDriverPhoto(b.driverPhoto, b.driverName)}
+                      onError={(e) => handleDriverPhotoError(e, b.driverName)}
                       alt={b.driverName}
                       className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0"
                     />
@@ -358,11 +378,10 @@ export const CustomerProfilePage: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <span className="font-extrabold text-xs text-slate-900">{b.driverName}</span>
                         <span className="text-[10px] font-bold text-slate-400">({b.driverCode || 'Driver'})</span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                          b.status === 'Completed' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${b.status === 'Completed' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
                           b.status === 'Cancelled' ? 'bg-red-50 text-red-700 border border-red-200' :
-                          'bg-amber-50 text-amber-700 border border-amber-200'
-                        }`}>
+                            'bg-amber-50 text-amber-700 border border-amber-200'
+                          }`}>
                           {b.status}
                         </span>
                       </div>

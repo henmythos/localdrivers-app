@@ -1,14 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { 
-  Calendar, MapPin, Clock, Navigation, Phone, ShieldCheck, ChevronRight, 
-  RefreshCw, Car, Lock, LogOut, CheckCircle2, ShieldAlert, User, Mail 
+import {
+  Calendar, MapPin, Clock, Navigation, Phone, ShieldCheck, ChevronRight,
+  RefreshCw, Car, Lock, LogOut, CheckCircle2, ShieldAlert, User, Mail
 } from 'lucide-react';
 import { Booking, BookingStatus } from '../types';
 import { bookingsService } from '../services/bookings';
 import { dbService } from '../services/database';
 import { useAuth } from '../context/AuthContext';
 import { PhoneOtpAuthBox } from '../components/common/PhoneOtpAuthBox';
+import { resolveDriverPhoto, handleDriverPhotoError } from '../utils/avatar';
 
 export const BookingsPage: React.FC = () => {
   const { user, isSignedIn, signOut } = useAuth();
@@ -48,7 +49,7 @@ export const BookingsPage: React.FC = () => {
 
       // Fallback to local stored customer bookings if server returned no rows
       if (merged.length === 0) {
-        const local = targetPhone.length >= 10 
+        const local = targetPhone.length >= 10
           ? bookingsService.getBookingsByCustomerPhone(targetPhone)
           : bookingsService.getCustomerBookings();
         merged = local;
@@ -67,8 +68,9 @@ export const BookingsPage: React.FC = () => {
     const unsubscribe = dbService.subscribe(() => {
       loadBookings();
     });
-    // Poll every 5 seconds for status changes (e.g. driver accepted)
+    // Poll every 5 seconds for status changes (skip when backgrounded)
     const pollInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (signedInPhone10 || customerPhone.trim().length >= 10) {
         loadBookings();
       }
@@ -86,7 +88,7 @@ export const BookingsPage: React.FC = () => {
     setCustomerPhone('');
     setBookings([]);
     if (isSignedIn) {
-      signOut().catch(() => {});
+      signOut().catch(() => { });
     }
   };
 
@@ -137,7 +139,7 @@ export const BookingsPage: React.FC = () => {
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 md:pb-12">
-      
+
       {/* Header Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
@@ -205,7 +207,7 @@ export const BookingsPage: React.FC = () => {
       ) : (
         /* VERIFIED BOOKINGS LIST */
         <div className="space-y-6">
-          
+
           {/* Active Session Banner */}
           <div className="p-4 bg-brand-50/70 border border-brand-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-brand-900">
             <div className="flex items-center gap-2">
@@ -252,12 +254,13 @@ export const BookingsPage: React.FC = () => {
 
                   {/* Driver & Details */}
                   <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    
+
                     <div className="flex items-center gap-3">
                       <img
-                        src={booking.driverPhoto}
+                        src={resolveDriverPhoto(booking.driverPhoto, booking.driverName)}
+                        onError={(e) => handleDriverPhotoError(e, booking.driverName)}
                         alt={booking.driverName}
-                        className="w-12 h-12 rounded-2xl object-cover border border-slate-200 shadow-sm"
+                        className="w-12 h-12 rounded-2xl object-cover border border-slate-200 shadow-xs shrink-0"
                       />
                       <div>
                         <span className="text-[10px] text-slate-400 font-bold uppercase block">Assigned Driver</span>

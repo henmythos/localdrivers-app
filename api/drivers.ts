@@ -2,18 +2,28 @@ import driversListHandler from './_lib/handlers/drivers/index.js';
 import driverLoginHandler from './_lib/handlers/drivers/login.js';
 import driverRegisterHandler from './_lib/handlers/drivers/register.js';
 
+function normalizeAction(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .replace(/^\/+|[\s+*/]+$/g, '')
+    .toLowerCase();
+}
+
 function extractAction(req: any): string {
   if (req.query?.action) {
     const act = Array.isArray(req.query.action) ? req.query.action[0] : req.query.action;
-    if (act) return String(act).toLowerCase().replace(/^\/+|\/+$/g, '');
+    const normalized = normalizeAction(act);
+    if (normalized) return normalized;
   }
   if (req.url) {
     try {
       const parsed = new URL(req.url, 'http://localhost');
+      const queryAct = normalizeAction(parsed.searchParams.get('action'));
+      if (queryAct) return queryAct;
       const parts = parsed.pathname.split('/').filter(Boolean);
       const driversIdx = parts.indexOf('drivers');
       if (driversIdx !== -1 && parts[driversIdx + 1]) {
-        return parts.slice(driversIdx + 1).join('/').toLowerCase().replace(/^\/+|\/+$/g, '');
+        return normalizeAction(parts.slice(driversIdx + 1).join('/'));
       }
     } catch {}
   }

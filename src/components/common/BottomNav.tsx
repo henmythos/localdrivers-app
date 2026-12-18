@@ -17,9 +17,9 @@ export const BottomNav: React.FC = () => {
 
   // Do not render bottom navigation on authentication, registration, or onboarding pages
   // to avoid overlapping forms, keyboards, document uploads, and submit buttons.
-  const isAuthOrOnboarding = 
-    path === '/driver/login' || 
-    path === '/driver/register' || 
+  const isAuthOrOnboarding =
+    path === '/driver/login' ||
+    path === '/driver/register' ||
     path === '/admin/login';
 
   if (isAuthOrOnboarding) {
@@ -36,8 +36,7 @@ export const BottomNav: React.FC = () => {
           <NavLink
             to="/admin/dashboard"
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center w-full py-1 text-xs font-medium transition-colors ${
-                isActive ? 'text-yellow-400 font-bold' : 'text-slate-400'
+              `flex flex-col items-center justify-center w-full py-1 text-xs font-medium transition-colors ${isActive ? 'text-yellow-400 font-bold' : 'text-slate-400'
               }`
             }
           >
@@ -47,8 +46,7 @@ export const BottomNav: React.FC = () => {
           <NavLink
             to="/admin/drivers/pending"
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center w-full py-1 text-xs font-medium transition-colors ${
-                isActive ? 'text-yellow-400 font-bold' : 'text-slate-400'
+              `flex flex-col items-center justify-center w-full py-1 text-xs font-medium transition-colors ${isActive ? 'text-yellow-400 font-bold' : 'text-slate-400'
               }`
             }
           >
@@ -58,8 +56,7 @@ export const BottomNav: React.FC = () => {
           <NavLink
             to="/admin/drivers"
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center w-full py-1 text-xs font-medium transition-colors ${
-                isActive ? 'text-yellow-400 font-bold' : 'text-slate-400'
+              `flex flex-col items-center justify-center w-full py-1 text-xs font-medium transition-colors ${isActive ? 'text-yellow-400 font-bold' : 'text-slate-400'
               }`
             }
           >
@@ -69,8 +66,7 @@ export const BottomNav: React.FC = () => {
           <NavLink
             to="/admin/bookings"
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center w-full py-1 text-xs font-medium transition-colors ${
-                isActive ? 'text-yellow-400 font-bold' : 'text-slate-400'
+              `flex flex-col items-center justify-center w-full py-1 text-xs font-medium transition-colors ${isActive ? 'text-yellow-400 font-bold' : 'text-slate-400'
               }`
             }
           >
@@ -89,8 +85,7 @@ export const BottomNav: React.FC = () => {
           <NavLink
             to="/driver/dashboard"
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-medium transition-colors ${
-                isActive ? 'text-brand-600 font-bold' : 'text-slate-500'
+              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-medium transition-colors ${isActive ? 'text-brand-600 font-bold' : 'text-slate-500'
               }`
             }
           >
@@ -100,8 +95,7 @@ export const BottomNav: React.FC = () => {
           <NavLink
             to="/driver/requests"
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-medium transition-colors ${
-                isActive ? 'text-brand-600 font-bold' : 'text-slate-500'
+              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-medium transition-colors ${isActive ? 'text-brand-600 font-bold' : 'text-slate-500'
               }`
             }
           >
@@ -111,8 +105,7 @@ export const BottomNav: React.FC = () => {
           <NavLink
             to="/driver/profile"
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-medium transition-colors ${
-                isActive ? 'text-brand-600 font-bold' : 'text-slate-500'
+              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-medium transition-colors ${isActive ? 'text-brand-600 font-bold' : 'text-slate-500'
               }`
             }
           >
@@ -132,14 +125,13 @@ export const BottomNav: React.FC = () => {
       {/* Consumer Bottom Navigation */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-lg px-3 py-1 pb-safe">
         <div className="flex justify-around items-center h-14">
-          
+
           {/* Home */}
           <NavLink
             to="/"
             end
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-semibold transition-colors ${
-                isActive ? 'text-brand-600 font-bold' : 'text-slate-500 hover:text-slate-800'
+              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-semibold transition-colors ${isActive ? 'text-brand-600 font-bold' : 'text-slate-500 hover:text-slate-800'
               }`
             }
           >
@@ -151,8 +143,7 @@ export const BottomNav: React.FC = () => {
           <NavLink
             to="/find-drivers"
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-semibold transition-colors ${
-                isActive ? 'text-brand-600 font-bold' : 'text-slate-500 hover:text-slate-800'
+              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-semibold transition-colors ${isActive ? 'text-brand-600 font-bold' : 'text-slate-500 hover:text-slate-800'
               }`
             }
           >
@@ -164,8 +155,7 @@ export const BottomNav: React.FC = () => {
           <NavLink
             to="/bookings"
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-semibold transition-colors ${
-                isActive ? 'text-brand-600 font-bold' : 'text-slate-500 hover:text-slate-800'
+              `flex flex-col items-center justify-center w-full py-1 text-[11px] font-semibold transition-colors ${isActive ? 'text-brand-600 font-bold' : 'text-slate-500 hover:text-slate-800'
               }`
             }
           >
@@ -240,9 +230,9 @@ export const BottomNav: React.FC = () => {
               </div>
             </div>
 
-            {/* If Signed Out: Quick Google Sign-In Card */}
+            {/* If Signed Out: Quick Mobile OTP Sign-In Card */}
             {!isSignedIn && (
-              <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/80 space-y-2">
+              <div className="p-3.5 rounded-2xl bg-brand-50/70 border border-brand-200/80 space-y-2">
                 <p className="text-xs font-bold text-slate-900">Sign in with Mobile OTP for Lifetime Records</p>
                 <p className="text-[11px] text-slate-500">Access your ride receipts, verified mobile profile, and past trips.</p>
                 <button
@@ -251,7 +241,7 @@ export const BottomNav: React.FC = () => {
                     setAccountSheetOpen(false);
                     navigate('/customer/login');
                   }}
-                  className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   Verify Mobile Number (OTP)

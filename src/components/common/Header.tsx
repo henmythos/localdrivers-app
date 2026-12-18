@@ -53,6 +53,12 @@ export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation 
   const loadNotifications = async () => {
     try {
       const id = getNotificationIdentity();
+      // Avoid unnecessary network polling on anonymous guest screens
+      if (!id.userId && !id.phone && !id.email && id.role === 'customer') {
+        const perm = await notificationsService.getPermissionStatusAsync();
+        setPushEnabled(perm);
+        return;
+      }
       const [perm, data] = await Promise.all([
         notificationsService.getPermissionStatusAsync(),
         notificationsService.fetchNotificationsAsync(id),
@@ -60,12 +66,15 @@ export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation 
       setPushEnabled(perm);
       setNotificationsList(data.notifications);
       setUnreadCount(data.unreadCount);
-    } catch {}
+    } catch { }
   };
 
   useEffect(() => {
     loadNotifications();
-    const timer = setInterval(loadNotifications, 15000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      loadNotifications();
+    }, 15000);
     return () => clearInterval(timer);
   }, [isSignedIn, user, path]);
 
@@ -90,13 +99,14 @@ export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-        
+
         {/* Left: Brand Logo & Interactive Location Selector */}
         <div className="flex items-center gap-3 sm:gap-6 min-w-0">
           <Link to="/" className="flex items-center gap-2 shrink-0">
             <img
-              src="/logo.png"
+              src="/logo-sm.png"
               alt="LOCAL DRIVERS"
+              decoding="async"
               className="h-9 sm:h-10 object-contain"
             />
           </Link>
@@ -115,7 +125,7 @@ export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation 
 
         {/* Right Navigation & Actions */}
         <div className="flex items-center gap-2 sm:gap-3">
-          
+
           {/* Consumer Desktop Navigation */}
           {!isDriver && !isAdmin && (
             <div className="hidden md:flex items-center gap-1 text-xs font-bold text-slate-700">
@@ -323,7 +333,7 @@ export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation 
                           key={n.id}
                           onClick={async () => {
                             if (!n.isRead) {
-                              notificationsService.markReadAsync({ notificationId: n.id }).catch(() => {});
+                              notificationsService.markReadAsync({ notificationId: n.id }).catch(() => { });
                               setNotificationsList(prev => prev.map(item => item.id === n.id ? { ...item, isRead: true } : item));
                               setUnreadCount(c => Math.max(0, c - 1));
                             }
@@ -332,14 +342,12 @@ export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation 
                               navigate(n.link);
                             }
                           }}
-                          className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer ${
-                            !n.isRead ? 'bg-brand-50/50' : 'bg-white'
-                          }`}
+                          className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer ${!n.isRead ? 'bg-brand-50/50' : 'bg-white'
+                            }`}
                         >
                           <span
-                            className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
-                              !n.isRead ? 'bg-brand-600' : 'bg-slate-300'
-                            }`}
+                            className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${!n.isRead ? 'bg-brand-600' : 'bg-slate-300'
+                              }`}
                           />
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-extrabold text-slate-900">{n.title}</p>
@@ -394,139 +402,139 @@ export const Header: React.FC<HeaderProps> = ({ userLocation, onRequestLocation 
                 setMobileMenuOpen(false);
                 onRequestLocation();
               }}
-            className="w-full flex items-center justify-between p-3.5 bg-slate-50 hover:bg-slate-100 rounded-2xl border border-slate-200 text-xs font-bold text-slate-800 transition-colors"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <MapPin className="w-4 h-4 text-brand-600 shrink-0" />
-              <div className="text-left truncate">
-                <span className="block text-[10px] uppercase tracking-wider text-slate-400">Search Area</span>
-                <span className="font-extrabold text-slate-900 truncate block">{userLocation.address || 'Hyderabad'}</span>
+              className="w-full flex items-center justify-between p-3.5 bg-slate-50 hover:bg-slate-100 rounded-2xl border border-slate-200 text-xs font-bold text-slate-800 transition-colors"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <MapPin className="w-4 h-4 text-brand-600 shrink-0" />
+                <div className="text-left truncate">
+                  <span className="block text-[10px] uppercase tracking-wider text-slate-400">Search Area</span>
+                  <span className="font-extrabold text-slate-900 truncate block">{userLocation.address || 'Hyderabad'}</span>
+                </div>
               </div>
-            </div>
-            <span className="text-brand-600 text-xs font-extrabold uppercase shrink-0">Change</span>
-          </button>
-
-          <div className="grid grid-cols-2 gap-2 pt-1 text-xs font-bold">
-            <Link
-              to="/find-drivers"
-              onClick={() => setMobileMenuOpen(false)}
-              className="p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-slate-800 text-center border border-slate-100"
-            >
-              Find Drivers
-            </Link>
-            <Link
-              to="/bookings"
-              onClick={() => setMobileMenuOpen(false)}
-              className="p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-slate-800 text-center border border-slate-100"
-            >
-              My Bookings
-            </Link>
-            <Link
-              to="/services"
-              onClick={() => setMobileMenuOpen(false)}
-              className="p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-slate-800 text-center border border-slate-100"
-            >
-              Services
-            </Link>
-            <button
-              onClick={() => {
-                setMobileMenuOpen(false);
-                setReportModalOpen(true);
-              }}
-              className="p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-slate-800 text-center border border-slate-100"
-            >
-              Help & Support
+              <span className="text-brand-600 text-xs font-extrabold uppercase shrink-0">Change</span>
             </button>
-          </div>
 
-          <div className="pt-2 border-t border-slate-100 space-y-2">
-            <a
-              href="tel:+918500274288"
-              className="w-full p-2.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 text-center flex items-center justify-center gap-2"
-            >
-              <Phone className="w-3.5 h-3.5 text-emerald-600" />
-              <span>24/7 Helpline: +91 85002 74288</span>
-            </a>
+            <div className="grid grid-cols-2 gap-2 pt-1 text-xs font-bold">
+              <Link
+                to="/find-drivers"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-slate-800 text-center border border-slate-100"
+              >
+                Find Drivers
+              </Link>
+              <Link
+                to="/bookings"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-slate-800 text-center border border-slate-100"
+              >
+                My Bookings
+              </Link>
+              <Link
+                to="/services"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-slate-800 text-center border border-slate-100"
+              >
+                Services
+              </Link>
+              <button
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setReportModalOpen(true);
+                }}
+                className="p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-slate-800 text-center border border-slate-100"
+              >
+                Help & Support
+              </button>
+            </div>
 
-            <Link
-              to="/driver/register"
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full p-3 bg-slate-900 text-white rounded-xl text-xs font-extrabold text-center flex items-center justify-center gap-2 shadow-sm"
-            >
-              <Car className="w-4 h-4 text-amber-400" />
-              <span>Drive with Us (Partner Register)</span>
-            </Link>
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <a
+                href="tel:+918500274288"
+                className="w-full p-2.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 text-center flex items-center justify-center gap-2"
+              >
+                <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                <span>24/7 Helpline: +91 85002 74288</span>
+              </a>
 
-            {/* Mobile Firebase Sign In / User Profile */}
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between">
-              {isSignedIn && user ? (
-                <>
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-full overflow-hidden border border-slate-200 flex items-center justify-center bg-brand-100 text-brand-800 text-xs font-bold">
-                      {user.imageUrl ? (
-                        <img src={user.imageUrl} alt={user.fullName || 'User'} className="w-full h-full object-cover" />
-                      ) : (
-                        <span>{(user.firstName || 'U')[0].toUpperCase()}</span>
+              <Link
+                to="/driver/register"
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full p-3 bg-slate-900 text-white rounded-xl text-xs font-extrabold text-center flex items-center justify-center gap-2 shadow-sm"
+              >
+                <Car className="w-4 h-4 text-amber-400" />
+                <span>Drive with Us (Partner Register)</span>
+              </Link>
+
+              {/* Mobile Firebase Sign In / User Profile */}
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between">
+                {isSignedIn && user ? (
+                  <>
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-full overflow-hidden border border-slate-200 flex items-center justify-center bg-brand-100 text-brand-800 text-xs font-bold">
+                        {user.imageUrl ? (
+                          <img src={user.imageUrl} alt={user.fullName || 'User'} className="w-full h-full object-cover" />
+                        ) : (
+                          <span>{(user.firstName || 'U')[0].toUpperCase()}</span>
+                        )}
+                      </div>
+                      <div className="text-left">
+                        <span className="text-[10px] text-slate-400 block font-bold">SIGNED IN AS</span>
+                        <span className="text-xs font-bold text-slate-800 truncate block max-w-[190px]">
+                          {user.phoneNumber || (user.phoneDigits10 ? `+91 ${user.phoneDigits10}` : user.fullName || 'Verified User')}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Link
+                        to="/customer/profile"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="text-[11px] font-extrabold text-brand-700 bg-brand-50 hover:bg-brand-100 px-2.5 py-1.5 rounded-lg border border-brand-200"
+                      >
+                        Profile
+                      </Link>
+                      {isFirebaseAdmin && (
+                        <Link
+                          to="/admin/dashboard"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="text-[11px] font-extrabold text-purple-700 bg-purple-50 hover:bg-purple-100 px-2.5 py-1.5 rounded-lg border border-purple-200"
+                        >
+                          Admin
+                        </Link>
                       )}
                     </div>
-                    <div className="text-left">
-                      <span className="text-[10px] text-slate-400 block font-bold">SIGNED IN AS</span>
-                      <span className="text-xs font-bold text-slate-800 truncate block max-w-[190px]">
-                        {user.phoneNumber || (user.phoneDigits10 ? `+91 ${user.phoneDigits10}` : user.fullName || 'Verified User')}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Link
-                      to="/customer/profile"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="text-[11px] font-extrabold text-brand-700 bg-brand-50 hover:bg-brand-100 px-2.5 py-1.5 rounded-lg border border-brand-200"
-                    >
-                      Profile
-                    </Link>
-                    {isFirebaseAdmin && (
-                      <Link
-                        to="/admin/dashboard"
-                        onClick={() => setMobileMenuOpen(false)}
-                        className="text-[11px] font-extrabold text-purple-700 bg-purple-50 hover:bg-purple-100 px-2.5 py-1.5 rounded-lg border border-purple-200"
-                      >
-                        Admin
-                      </Link>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <Link
-                  to="/customer/login"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="w-full py-2.5 bg-slate-900 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2"
-                >
-                  <User className="w-3.5 h-3.5" />
-                  <span>Sign In</span>
-                </Link>
-              )}
-            </div>
+                  </>
+                ) : (
+                  <Link
+                    to="/customer/login"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="w-full py-2.5 bg-slate-900 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2"
+                  >
+                    <User className="w-3.5 h-3.5" />
+                    <span>Sign In</span>
+                  </Link>
+                )}
+              </div>
 
-            <div className="flex items-center justify-between px-1 text-[11px] text-slate-400 pt-1">
-              <Link
-                to="/driver/login"
-                onClick={() => setMobileMenuOpen(false)}
-                className="hover:text-slate-700 font-semibold"
-              >
-                Driver Sign In
-              </Link>
-              <Link
-                to="/admin/login"
-                onClick={() => setMobileMenuOpen(false)}
-                className="hover:text-slate-700 font-semibold"
-              >
-                Admin Console
-              </Link>
+              <div className="flex items-center justify-between px-1 text-[11px] text-slate-400 pt-1">
+                <Link
+                  to="/driver/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="hover:text-slate-700 font-semibold"
+                >
+                  Driver Sign In
+                </Link>
+                <Link
+                  to="/admin/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="hover:text-slate-700 font-semibold"
+                >
+                  Admin Console
+                </Link>
+              </div>
             </div>
           </div>
-        </div>
-      </>
-    )}
+        </>
+      )}
 
       {/* Global Report / Support Modal */}
       <ReportDriverModal

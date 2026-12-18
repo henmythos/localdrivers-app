@@ -172,11 +172,18 @@ export const driversService = {
     input: Parameters<typeof dbService.registerDriver>[0] & { idToken?: string; firebaseToken?: string }
   ): Promise<{ success: boolean; driverId?: string; driverCode?: string; error?: string }> {
     const token = input.idToken || input.firebaseToken || (await authService.getFirebaseTokenAsync());
+    if (!token) {
+      return {
+        success: false,
+        error: 'Mobile OTP verification is required. Please verify your phone number and try again.',
+      };
+    }
     const res = await apiClient.post<{ success: boolean; driverId?: string; driverCode?: string; error?: string }>(
       '/api/drivers/register',
       input,
       {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        headers: { Authorization: `Bearer ${token}` },
+        timeoutMs: 45000,
         fallbackErrorMessage:
           "We couldn't submit your driver application right now. Your information has not been confirmed as submitted. Please try again shortly.",
       }

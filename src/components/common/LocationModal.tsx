@@ -26,47 +26,23 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleUseGps = () => {
+  const handleUseGps = async () => {
     setIsGpsLoading(true);
     setGpsError(null);
 
-    if (!('geolocation' in navigator)) {
-      setGpsError('Geolocation is not supported by your browser.');
+    try {
+      const result = await locationService.detectPresentLocationAsync();
+      if (result.ok) {
+        onSelectLocation(result.location);
+        onClose();
+      } else {
+        setGpsError(result.message);
+      }
+    } catch {
+      setGpsError('Could not fetch GPS position. Please check location permissions and try again.');
+    } finally {
       setIsGpsLoading(false);
-      return;
     }
-
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const fetchedLocation = await locationService.reverseGeocode(
-            pos.coords.latitude,
-            pos.coords.longitude
-          );
-          onSelectLocation(fetchedLocation);
-          onClose();
-        } catch (e) {
-          console.error('Failed to process GPS location:', e);
-          onSelectLocation({
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            address: `GPS Location (${pos.coords.latitude.toFixed(4)}°, ${pos.coords.longitude.toFixed(4)}°)`,
-            area: 'Near You',
-            city: 'Hyderabad',
-            isFallback: false,
-          });
-          onClose();
-        } finally {
-          setIsGpsLoading(false);
-        }
-      },
-      (err) => {
-        console.warn('GPS Error:', err);
-        setGpsError('Could not fetch GPS position. Please check location permissions or select an area below.');
-        setIsGpsLoading(false);
-      },
-      { timeout: 8000, enableHighAccuracy: true }
-    );
   };
 
   const handleSelectArea = (area: typeof HYDERABAD_POPULAR_AREAS[0]) => {

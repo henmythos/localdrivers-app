@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { 
-  ArrowLeft, Calendar, Clock, MapPin, Navigation, Phone, 
-  ShieldCheck, CheckCircle2, AlertCircle, Car, ShieldAlert, 
-  Hash, Lock, Search, AlertTriangle, Play, Square, RotateCcw, 
-  HelpCircle, Receipt, ExternalLink, Compass, X, Key 
+import {
+  ArrowLeft, Calendar, Clock, MapPin, Navigation, Phone,
+  ShieldCheck, CheckCircle2, AlertCircle, ShieldAlert,
+  Lock, AlertTriangle, Play, Square,
+  Receipt, ExternalLink, X, Key
 } from 'lucide-react';
 import { Booking } from '../types';
 import { bookingsService, parseUtcTimestampMs } from '../services/bookings';
@@ -13,7 +13,7 @@ import { dbService } from '../services/database';
 import { authService } from '../services/auth';
 import { billingService, formatDuration } from '../services/billing';
 import { gpsService } from '../services/gps';
-import { RouteMap } from '../components/map/RouteMap';
+import { buildGoogleMapsLocationUrl, buildGoogleMapsDirectionsUrl } from '../services/location';
 import { ReportDriverModal } from '../components/common/ReportDriverModal';
 import { PhoneOtpAuthBox } from '../components/common/PhoneOtpAuthBox';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
@@ -103,8 +103,9 @@ export const BookingDetailPage: React.FC = () => {
     const interval = setInterval(() => {
       setNowTimestamp(Date.now());
     }, 1000);
-    // Live server status polling every 5s so customer sees driver acceptance & trip status updates
+    // Live server status polling every 5s (skip when backgrounded)
     const pollInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       loadBooking();
     }, 5000);
 
@@ -286,113 +287,188 @@ export const BookingDetailPage: React.FC = () => {
 
   // Live Timer Calculation
   const isTripActive = booking.status === 'In Progress';
+  const isAcceptedOrArriving = booking.status === 'Accepted' || booking.status === 'Driver Arriving';
+  const canCancel = booking.status === 'Pending' || isAcceptedOrArriving;
   const liveBilling = billingService.calculateTripCharges(booking, nowTimestamp);
+  const pickupMapsLink =
+    booking.pickupMapUrl ||
+    buildGoogleMapsLocationUrl(booking.pickupCoords?.latitude, booking.pickupCoords?.longitude, booking.pickupLocation);
+  const directionsMapsLink = buildGoogleMapsDirectionsUrl(
+    booking.destinationCoords?.latitude,
+    booking.destinationCoords?.longitude,
+    booking.destinationLocation,
+    booking.pickupCoords?.latitude,
+    booking.pickupCoords?.longitude,
+    booking.intermediateStops
+  );
+  const remainingPendingSec = booking.status === 'Pending'
+    ? Math.max(0, 60 - Math.floor((nowTimestamp - parseUtcTimestampMs(booking.assignedAt || booking.createdAt)) / 1000))
+    : 0;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 md:pb-12">
-      
-      <div className="flex items-center justify-between mb-6">
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-12 space-y-5">
+
+      {/* Top Navigation & Actions */}
+      <div className="flex items-center justify-between gap-2">
         <button
           onClick={() => navigate(-1)}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 transition-colors"
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Back to my bookings
+          <span>Back to bookings</span>
         </button>
 
-        <button
-          onClick={() => setShowReportModal(true)}
-          className="inline-flex items-center gap-1.5 text-xs font-extrabold text-red-700 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-full border border-red-200 transition-colors"
-        >
-          <ShieldAlert className="w-3.5 h-3.5" />
-          Report Driver ({booking.driverCode || 'A1B2C3'})
-        </button>
-      </div>
-
-      {/* ACTIVE TRIP IN-APP REMINDER BANNER */}
-      {isTripActive && (
-        <div className="mb-6 p-4 rounded-2xl bg-amber-500 text-amber-950 border-2 border-amber-600 shadow-lg flex items-center justify-between gap-4 animate-in fade-in">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
-              <Clock className="w-5 h-5 animate-spin" />
-            </div>
-            <div>
-              <span className="font-black text-sm block">Trip Is Currently Active</span>
-              <p className="text-xs font-semibold text-amber-900 leading-tight">
-                Your driver trip is active. If your service is complete, please tap End Trip to finalize trip duration and charges.
-              </p>
-            </div>
-          </div>
-
+        <div className="flex items-center gap-2">
+          {canCancel && (
+            <button
+              onClick={() => setShowCancelModal(true)}
+              className="px-3 py-1.5 text-xs font-bold text-slate-700 bg-white hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors cursor-pointer"
+            >
+              Cancel Booking
+            </button>
+          )}
           <button
-            onClick={() => setShowEndTripModal(true)}
-            className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl shrink-0 shadow-md transition-all flex items-center gap-1.5"
+            onClick={() => setShowReportModal(true)}
+            className="inline-flex items-center gap-1 text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-xl border border-red-200 transition-colors cursor-pointer"
           >
-            <Square className="w-3.5 h-3.5 fill-red-400 text-red-400" />
-            End Trip
+            <ShieldAlert className="w-3.5 h-3.5" />
+            <span>Report Issue</span>
           </button>
         </div>
-      )}
+      </div>
 
-      {/* Main Status Header */}
-      <div className="bg-gradient-to-r from-slate-900 to-brand-950 text-white rounded-3xl p-6 sm:p-8 shadow-xl mb-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* 1. ESSENTIAL SUMMARY HEADER */}
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+        <div className="bg-brand-600 text-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <span className="text-xs text-brand-300 font-bold uppercase tracking-wider block mb-1">
-              Booking Details
+            <span className="text-[11px] font-bold uppercase tracking-wider text-brand-100 block">
+              {booking.serviceTitle}
             </span>
-            <h1 className="text-2xl sm:text-3xl font-black font-mono">{booking.id}</h1>
-            <p className="text-xs text-slate-300 mt-1">
-              Requested Service: <strong>{booking.serviceTitle}</strong>
-            </p>
+            <h1 className="text-xl sm:text-2xl font-black font-mono mt-0.5">{booking.id}</h1>
           </div>
 
-          <div>
-            {booking.status === 'Pending' && (() => {
-              const assignedTime = parseUtcTimestampMs(booking.assignedAt || booking.createdAt);
-              const remainingSec = Math.max(0, 60 - Math.floor((nowTimestamp - assignedTime) / 1000));
-              return (
-                <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-amber-400 text-amber-950 flex items-center gap-2 shadow-md">
-                  <span className="w-2 h-2 rounded-full bg-amber-950 animate-ping" />
-                  Connecting Driver ({remainingSec}s)
-                </span>
-              );
-            })()}
-            {booking.status === 'Accepted' && (
-              <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-blue-500 text-white flex items-center gap-2 shadow-md">
-                <CheckCircle2 className="w-4 h-4" />
-                Driver Assigned
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            {booking.status === 'Pending' && (
+              <span className="px-3 py-1.5 rounded-full text-xs font-bold bg-amber-400 text-amber-950 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-amber-950 animate-ping" />
+                Finding Driver ({remainingPendingSec}s)
               </span>
             )}
-            {booking.status === 'In Progress' && (
-              <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-400 text-emerald-950 flex items-center gap-2 shadow-md animate-pulse">
+            {isAcceptedOrArriving && (
+              <span className="px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-500 text-white flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                {booking.status}
+              </span>
+            )}
+            {isTripActive && (
+              <span className="px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-400 text-emerald-950 flex items-center gap-1.5">
                 <Play className="w-3.5 h-3.5 fill-current" />
                 Trip In Progress
               </span>
             )}
             {booking.status === 'Completed' && (
-              <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-white/20 text-white border border-white/30">
-                Trip Completed
+              <span className="px-3 py-1.5 rounded-full text-xs font-bold bg-white/20 text-white border border-white/30">
+                Completed
               </span>
             )}
             {booking.status === 'Disputed' && (
-              <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-red-500 text-white flex items-center gap-2 shadow-md">
+              <span className="px-3 py-1.5 rounded-full text-xs font-bold bg-red-500 text-white flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4" />
-                Under Dispute Review
+                Under Dispute
               </span>
             )}
             {booking.status === 'Cancelled' && (
-              <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-700 text-slate-200 border border-slate-600">
-                Booking Cancelled
+              <span className="px-3 py-1.5 rounded-full text-xs font-bold bg-slate-800 text-slate-200">
+                Cancelled
               </span>
             )}
           </div>
         </div>
+
+        {/* Core Route, Schedule & Fare Overview (Shown Once at Top) */}
+        <div className="p-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="flex items-start gap-2">
+              <MapPin className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">Pickup</span>
+                <span className="font-bold text-slate-900">{booking.pickupLocation}</span>
+              </div>
+            </div>
+            <div className="flex items-start gap-2">
+              <Navigation className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">Destination</span>
+                <span className="font-bold text-slate-900">{booking.destinationLocation}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Pickup Schedule</span>
+              <span className="font-bold text-slate-900 flex items-center gap-1 mt-0.5">
+                <Calendar className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+                {booking.date} • {booking.time}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Expected Duration</span>
+              <span className="font-bold text-slate-900 flex items-center gap-1 mt-0.5">
+                <Clock className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+                {booking.expectedTotalDurationHours || booking.durationHours || 2} Hours ({booking.billingMethod || 'Hourly'})
+              </span>
+            </div>
+            <div className="col-span-2 sm:col-span-1 sm:text-right">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                {booking.status === 'Completed' ? 'Final Fare' : 'Estimated Fare'}
+              </span>
+              <span className="text-xl font-black text-brand-700">
+                ₹{booking.status === 'Completed' ? (booking.finalFare || liveBilling.totalEstimatedOrFinal) : booking.estimatedFare}
+              </span>
+              <span className="text-[10px] text-slate-500 block">
+                {booking.status === 'Completed' ? 'Cash to driver' : 'Subject to actual usage'}
+              </span>
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* CANCELLED BANNER */}
+      {/* 2A. PENDING WAITING CARD — STRICT PRIVACY: ZERO OTP / ZERO DRIVER PHONE */}
+      {booking.status === 'Pending' && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 space-y-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+              <Clock className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-sm font-black text-slate-900">
+                Waiting for {booking.driverName} to accept
+              </h2>
+              <p className="text-xs text-slate-700 leading-relaxed">
+                Your booking request is currently <strong>Pending</strong>. Your Virtual Pickup OTP and {booking.driverName}&apos;s mobile number remain hidden and unlock automatically as soon as the driver accepts.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-2 border-t border-amber-200/70 text-xs">
+            <span className="text-amber-900 font-semibold flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5" />
+              Driver coming from {booking.driverLivingArea || 'Hyderabad'}
+            </span>
+            <button
+              onClick={() => setShowCancelModal(true)}
+              className="px-3.5 py-1.5 bg-white hover:bg-red-50 text-red-700 font-bold rounded-xl border border-amber-300 transition-colors cursor-pointer"
+            >
+              Cancel Request
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 2B. CANCELLED BANNER */}
       {booking.status === 'Cancelled' && (
-        <div className="mb-6 p-4 rounded-2xl bg-slate-100 border border-slate-300 text-slate-800 space-y-1">
+        <div className="p-4 rounded-2xl bg-slate-100 border border-slate-300 text-slate-800 space-y-1">
           <div className="flex items-center gap-2 font-black text-sm text-slate-900">
             <AlertCircle className="w-4 h-4 text-slate-600" />
             <span>Booking Cancelled</span>
@@ -404,373 +480,197 @@ export const BookingDetailPage: React.FC = () => {
         </div>
       )}
 
-      {/* VIRTUAL PICKUP OTP CARD (PDF Rule: 6-char alphanumeric 1AB2C3) */}
-      {(booking.status === 'Pending' || booking.status === 'Accepted') && (
-        <div className="bg-gradient-to-r from-brand-600 to-indigo-700 text-white rounded-3xl p-6 shadow-xl mb-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-white/20 text-white mb-2">
-                <Key className="w-3.5 h-3.5" />
-                <span>Virtual Pickup OTP (Step 1 Verification)</span>
-              </div>
-              <h3 className="text-lg font-black">Share with driver upon arrival</h3>
-              <p className="text-xs text-brand-100 mt-1 max-w-md">
-                Give this 6-character code to {booking.driverName} when they reach your pickup point to verify identity and start your trip.
-              </p>
-            </div>
-            <div className="bg-white/10 backdrop-blur-md border border-white/20 p-4 rounded-2xl text-center shrink-0">
-              <span className="text-[10px] uppercase font-bold text-brand-200 block">Pickup OTP</span>
-              <span className="text-3xl font-black font-mono tracking-widest text-white block mt-0.5">
-                {booking.pickupOtp || '1AB2C3'}
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between">
-            <span className="text-[11px] text-brand-200">
-              Need to change your plans? You can cancel before the driver starts the trip.
-            </span>
-            <button
-              onClick={() => setShowCancelModal(true)}
-              className="px-3.5 py-1.5 bg-white/10 hover:bg-white/20 text-white font-bold text-xs rounded-xl border border-white/20 transition-colors"
-            >
-              Cancel Booking
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* END TRIP VIRTUAL PIN CARD (Visible once Driver Confirms Job or Trip is Active) */}
-      {(booking.status === 'Accepted' || booking.status === 'Driver Arriving' || isTripActive) && (
-        <div className="bg-gradient-to-r from-emerald-600 to-teal-700 text-white rounded-3xl p-6 shadow-xl mb-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-white/20 text-white mb-2">
-                <Lock className="w-3.5 h-3.5" />
-                <span>End Trip Virtual PIN (Step 2 Completion)</span>
-              </div>
-              <h3 className="text-lg font-black">Your Confidential 6-Digit End PIN</h3>
-              <p className="text-xs text-emerald-100 mt-1 max-w-md">
-                {isTripActive
-                  ? 'When your journey and waiting time are finished, share this 6-digit PIN with your driver to stop the timer and generate the final cash bill.'
-                  : 'Keep this PIN confidential until your ride is completely finished. Share it with your driver only to close the job.'}
-              </p>
-            </div>
-            <div className="bg-white/10 backdrop-blur-md border border-white/20 p-4 rounded-2xl text-center shrink-0">
-              <span className="text-[10px] uppercase font-bold text-emerald-200 block">End Trip PIN</span>
-              <span className="text-3xl font-black font-mono tracking-widest text-white block mt-0.5">
-                {booking.endOtp || '------'}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* LIVE TRIP TIMER & CHARGES (Active Trip or Completed Summary) */}
-      {(isTripActive || booking.status === 'Completed') && (
-        <div className="bg-white rounded-3xl p-6 border-2 border-brand-500 shadow-md mb-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-            <div>
-              <span className="text-[10px] font-black uppercase tracking-wider text-brand-700 bg-brand-50 px-2.5 py-1 rounded-full border border-brand-200 inline-block mb-1">
-                {isTripActive ? 'Authoritative Server Trip Timer' : 'Final Trip Duration & Charges'}
-              </span>
-              <div className="text-3xl sm:text-4xl font-black font-mono text-slate-900 tracking-tight mt-1">
-                {liveBilling.formattedElapsed}
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Started: {booking.tripStartedAt ? new Date(booking.tripStartedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Pending'}
-                {booking.tripStartLocation?.address && (
-                  <span className="block text-[11px] text-slate-600 font-medium mt-0.5">
-                    Start Location: {booking.tripStartLocation.address}
-                  </span>
-                )}
-              </p>
-            </div>
-
-            <div className="text-left sm:text-right bg-slate-50 p-4 rounded-2xl border border-slate-200">
-              <span className="text-xs text-slate-500 font-semibold block">
-                {isTripActive ? 'Provisional Amount:' : 'Final Billed Total:'}
-              </span>
-              <span className="text-2xl font-black text-brand-700">
-                ₹{liveBilling.totalEstimatedOrFinal}
-              </span>
-              <span className="text-[10px] text-slate-500 block">
-                {liveBilling.billableHours} billable hours @ ₹{booking.pricingSnapshot?.baseHourlyRate || 200}/hr
-              </span>
-            </div>
-          </div>
-
-          {/* Action buttons and Timer Notice */}
-          {isTripActive && (
-            <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="space-y-1">
-                <p className="text-[11px] text-slate-600 font-medium leading-tight">
-                  Timer runs continuously from the server start time through driving, destination waiting, overnight stays, and return travel. The timer does not pause when the driver reaches your destination.
-                </p>
-                <p className="text-[10px] text-slate-400">
-                  Authoritative timestamp-based billing. Closing or refreshing your browser will not reset this duration.
+      {/* 2C. DRIVER CONTACT + PICKUP OTP (ONLY WHEN ACCEPTED OR DRIVER ARRIVING) */}
+      {isAcceptedOrArriving && (
+        <div className="space-y-4">
+          {booking.pickupOtp && (
+            <div className="bg-brand-600 text-white rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-brand-100 mb-1">
+                  <Key className="w-3.5 h-3.5" />
+                  <span>Step 1 Verification • Virtual Pickup OTP</span>
+                </div>
+                <h2 className="text-base font-black">Share this code with your driver at pickup</h2>
+                <p className="text-xs text-brand-100 mt-0.5">
+                  Give this 6-character OTP to {booking.driverName} to verify arrival and start the trip timer.
                 </p>
               </div>
+              <div className="bg-white/15 border border-white/25 px-5 py-3 rounded-xl text-center shrink-0">
+                <span className="text-[10px] uppercase font-bold text-brand-100 block">Pickup OTP</span>
+                <span className="text-3xl font-black font-mono tracking-widest block mt-0.5 select-all">
+                  {booking.pickupOtp}
+                </span>
+              </div>
+            </div>
+          )}
 
-              <button
-                onClick={() => setShowEndTripModal(true)}
-                className="w-full sm:w-auto px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-2 shrink-0"
-              >
-                <Square className="w-4 h-4 fill-white text-white" />
-                End Trip & Finalize Bill
-              </button>
+          {booking.endOtp && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 block">
+                  Step 2 Completion • Confidential End PIN
+                </span>
+                <p className="text-xs text-emerald-900 mt-0.5">
+                  Keep private until your ride finishes; share only to stop the timer and generate the final bill.
+                </p>
+              </div>
+              <span className="font-mono text-xl font-black text-emerald-950 bg-white px-3.5 py-2 rounded-xl border border-emerald-300 shrink-0 select-all">
+                {booking.endOtp}
+              </span>
             </div>
           )}
         </div>
       )}
 
-      {/* PLANNED TRIP DURATION, DESTINATION WAITING & ROUTE SPECIFICATION */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-soft mb-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div>
-            <h3 className="font-extrabold text-slate-900 text-base">Planned Duration & Service Schedule</h3>
-            <p className="text-xs text-slate-500">Customer-selected trip parameters and transparent fare basis</p>
-          </div>
-          <span className="text-xs font-black text-brand-700 bg-brand-50 px-2.5 py-1 rounded-full border border-brand-200 uppercase">
-            {booking.billingMethod || 'Hourly'} Billing
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200">
-            <span className="text-slate-400 font-bold block text-[10px] uppercase">Expected Duration</span>
-            <span className="text-base font-black text-slate-900">
-              {booking.expectedTotalDurationHours || booking.durationHours || 2} Hours
-            </span>
-            <span className="text-[10px] text-slate-500 block mt-0.5">Total job period</span>
-          </div>
-
-          <div className="p-3 bg-amber-50/60 rounded-2xl border border-amber-200/80">
-            <span className="text-amber-800 font-bold block text-[10px] uppercase">Destination Waiting</span>
-            <span className="text-base font-black text-amber-950">
-              {booking.expectedWaitingHours !== undefined ? `${booking.expectedWaitingHours} Hours` : '0 Hours'}
-            </span>
-            <span className="text-[10px] text-amber-800/80 block mt-0.5">Driver waits at venue</span>
-          </div>
-
-          <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200">
-            <span className="text-slate-400 font-bold block text-[10px] uppercase">Driving Time</span>
-            <span className="text-base font-black text-slate-900">
-              {booking.expectedDrivingMinutes 
-                ? `${Math.floor(booking.expectedDrivingMinutes / 60)}h ${booking.expectedDrivingMinutes % 60}m`
-                : (booking.estimatedDurationMinutes ? `${Math.round(booking.estimatedDurationMinutes)} mins` : 'Road route')}
-            </span>
-            <span className="text-[10px] text-slate-500 block mt-0.5">
-              {booking.isReturnTrip ? 'Outbound + Return' : 'Outbound only'}
-            </span>
-          </div>
-
-          <div className="p-3 bg-brand-50/50 rounded-2xl border border-brand-200">
-            <span className="text-brand-800 font-bold block text-[10px] uppercase">Estimated Fare</span>
-            <span className="text-base font-black text-brand-700">
-              ₹{booking.estimatedFare}
-            </span>
-            <span className="text-[10px] text-brand-800/80 block mt-0.5">Subject to actual duration</span>
-          </div>
-        </div>
-
-        <div className="p-3 bg-slate-50/80 rounded-2xl border border-slate-200 text-xs text-slate-600 space-y-1">
-          <div className="flex items-center justify-between">
-            <span><strong>Return Schedule:</strong> {booking.returnJourneyOption === 'after_waiting' ? 'Return after waiting at destination' : booking.returnJourneyOption === 'same_day' ? 'Return on the same day' : booking.returnJourneyOption === 'different_date' ? 'Return on a different date / overnight stay' : (booking.isReturnTrip ? 'Round Trip' : 'One-way service only')}</span>
-            <span className="font-mono text-slate-500">{booking.date} at {booking.time}</span>
-          </div>
-          <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-200/60 leading-relaxed">
-            Your estimated fare includes your planned driving and service duration, including the waiting time you selected. The final amount may change according to the actual trip duration and the pricing rules for your booking.
-          </p>
-        </div>
-      </div>
-
-      {/* PLANNED ROUTE MAP & DISTANCE DETAILS */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-soft mb-6">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="font-extrabold text-slate-900 text-base">Google Maps Pickup Pin &amp; Route</h3>
-          <span className="text-xs font-black text-brand-700 bg-brand-50 px-2.5 py-1 rounded-full border border-brand-200">
-            {booking.estimatedDistanceKm || 10} km Road Route
-          </span>
-        </div>
-
-        <RouteMap
-          pickupCoords={booking.pickupCoords}
-          destinationCoords={booking.destinationCoords}
-          pickupAddress={booking.pickupLocation}
-          destinationAddress={booking.destinationLocation}
-          pickupMapUrl={booking.pickupMapUrl}
-          intermediateStops={booking.intermediateStops}
-          isReturnTrip={booking.isReturnTrip}
-          actualStartCoords={booking.tripStartLocation?.latitude ? { latitude: booking.tripStartLocation.latitude, longitude: booking.tripStartLocation.longitude } : undefined}
-          actualEndCoords={booking.tripEndLocation?.latitude ? { latitude: booking.tripEndLocation.latitude, longitude: booking.tripEndLocation.longitude } : undefined}
-        />
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 text-xs">
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-            <span className="text-slate-500 font-medium block">Pickup:</span>
-            <span className="font-bold text-slate-900">{booking.pickupLocation}</span>
-          </div>
-
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-            <span className="text-slate-500 font-medium block">Destination:</span>
-            <span className="font-bold text-slate-900">{booking.destinationLocation}</span>
-            {booking.isReturnTrip && (
-              <span className="text-[10px] text-purple-700 font-bold block mt-0.5">
-                Includes Return Route back to Pickup
+      {/* 2D. LIVE TRIP TIMER & END PIN (ACTIVE TRIP) */}
+      {isTripActive && (
+        <div className="bg-white rounded-2xl p-5 border-2 border-brand-600 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-wider text-brand-700 bg-brand-50 px-2.5 py-0.5 rounded-full border border-brand-200 inline-block mb-1">
+                Live Authoritative Trip Timer
               </span>
-            )}
+              <div className="text-3xl font-black font-mono text-slate-900">
+                {liveBilling.formattedElapsed}
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Started: {booking.tripStartedAt ? new Date(booking.tripStartedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Active'}
+              </p>
+            </div>
+
+            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 sm:text-right">
+              <span className="text-[11px] text-slate-500 font-semibold block">Provisional Amount</span>
+              <span className="text-2xl font-black text-brand-700">₹{liveBilling.totalEstimatedOrFinal}</span>
+              <span className="text-[10px] text-slate-500 block">
+                {liveBilling.billableHours} billable hrs @ ₹{booking.pricingSnapshot?.baseHourlyRate || 200}/hr
+              </span>
+            </div>
+          </div>
+
+          {booking.endOtp && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 flex items-center justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-extrabold uppercase text-emerald-800 block">
+                  End Trip PIN (Share with Driver to Complete Ride)
+                </span>
+                <p className="text-[11px] text-emerald-900 mt-0.5">
+                  Driver enters this PIN to calculate the official server final bill.
+                </p>
+              </div>
+              <span className="font-mono text-2xl font-black text-emerald-950 bg-white px-4 py-2 rounded-xl border border-emerald-300 shrink-0 select-all">
+                {booking.endOtp}
+              </span>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-[11px] text-slate-600">
+              Timer runs continuously through driving, destination waiting, and return travel until completion.
+            </p>
+            <button
+              onClick={() => setShowEndTripModal(true)}
+              className="w-full sm:w-auto px-5 py-3 bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+            >
+              <Square className="w-4 h-4 fill-white text-white" />
+              <span>End Trip</span>
+            </button>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Driver Card Info */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-soft mb-6">
-        <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
-          <h3 className="font-extrabold text-slate-900 text-base">Assigned Driver</h3>
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black font-mono bg-brand-100 text-brand-900 border border-brand-300">
-            <Hash className="w-3.5 h-3.5 text-brand-700" />
-            Code: #{booking.driverCode || 'A1B2C3'}
-          </span>
-        </div>
-
+      {/* 3. DRIVER PROFILE CARD */}
+      <div className="bg-white rounded-2xl p-5 border border-slate-200">
         <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
             <img
               src={resolveDriverPhoto(booking.driverPhoto, booking.driverName)}
               onError={(e) => handleDriverPhotoError(e, booking.driverName)}
               alt={booking.driverName}
-              className="w-16 h-16 rounded-2xl object-cover border-2 border-slate-100 shadow-sm"
+              className="w-14 h-14 rounded-2xl object-cover border border-slate-200 shrink-0"
             />
-            <div>
-              <div className="flex items-center gap-1.5">
-                <h4 className="font-bold text-slate-900 text-base">{booking.driverName}</h4>
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h3 className="font-extrabold text-slate-900 text-base truncate">{booking.driverName}</h3>
+                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="text-[11px] font-mono font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200">
+                  #{booking.driverCode || 'DRV'}
+                </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Verified Driver • Coming from <strong className="text-slate-700">{booking.driverLivingArea || 'Hyderabad'}</strong>
+                Living Area: <strong className="text-slate-800">{booking.driverLivingArea || 'Hyderabad'}</strong>
               </p>
-              {booking.status === 'Pending' ? (
-                <div className="mt-1.5 flex flex-col gap-1">
-                  <span className="text-[11px] font-mono font-bold text-amber-900 bg-amber-50 px-2.5 py-1 rounded-xl border border-amber-200/80 inline-flex items-center gap-1.5 self-start">
-                    <Lock className="w-3.5 h-3.5 text-amber-600" />
-                    Mobile: +91 9876* ***** (Hidden until driver accepts)
-                  </span>
-                  <span className="text-[10px] text-slate-500 font-medium">
-                    Driver contact number & call button will unlock as soon as {booking.driverName} accepts your ride.
-                  </span>
-                </div>
-              ) : (
-                <div className="mt-1.5 flex items-center gap-2">
-                  <a
-                    href={`tel:${booking.driverPhone}`}
-                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors flex items-center gap-1.5"
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                    Call Driver ({booking.driverPhone})
-                  </a>
-                </div>
+              {booking.status !== 'Pending' && booking.driverPhone && (
+                <a
+                  href={`tel:${booking.driverPhone}`}
+                  className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl transition-colors"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>Call Driver ({booking.driverPhone})</span>
+                </a>
               )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* FINAL ITEMIZED BILL (If Completed) */}
+      {/* 4. FINAL ITEMIZED BILL (Completed) */}
       {booking.status === 'Completed' && (
-        <div className="bg-white rounded-3xl p-6 border border-emerald-200 bg-emerald-50/20 shadow-soft mb-6">
-          <div className="flex items-center gap-2 mb-4 border-b border-emerald-100 pb-3">
-            <Receipt className="w-5 h-5 text-emerald-700" />
-            <div>
-              <h3 className="font-black text-slate-900 text-base">Final Itemized Bill</h3>
-              <p className="text-xs text-slate-500">Authoritative calculation based on locked pricing snapshot</p>
+        <div className="bg-white rounded-2xl p-5 border border-emerald-200 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Receipt className="w-5 h-5 text-emerald-700" />
+              <div>
+                <h3 className="font-black text-slate-900 text-base">Final Itemized Bill</h3>
+                <p className="text-xs text-slate-500">Same authoritative fare shown on both customer &amp; driver apps</p>
+              </div>
             </div>
+            <span className="text-2xl font-black text-emerald-700">
+              ₹{booking.finalFare || liveBilling.totalEstimatedOrFinal}
+            </span>
           </div>
 
           <div className="space-y-2 text-xs">
-            <div className="flex justify-between items-center text-slate-600">
-              <span>Planned Duration:</span>
-              <span className="font-semibold text-slate-800">
-                {booking.expectedTotalDurationHours || booking.durationHours || 2} hrs (Wait: {booking.expectedWaitingHours ?? 0} hrs)
-              </span>
-            </div>
-
-            <div className="flex justify-between items-center text-slate-600">
-              <span>Actual Elapsed Duration:</span>
-              <span className="font-semibold text-slate-800 font-mono">
-                {formatDuration(booking.elapsedSeconds || 0)}
-              </span>
-            </div>
-
-            <div className="flex justify-between items-center text-slate-600">
-              <span>Billable Duration:</span>
+            <div className="flex justify-between text-slate-600">
+              <span>Elapsed / Billable Duration:</span>
               <span className="font-bold text-slate-900">
-                {booking.billableHours || liveBilling.billableHours} hrs (@ ₹{booking.pricingSnapshot?.baseHourlyRate || 200}/hr)
+                {formatDuration(booking.elapsedSeconds || 0)} ({booking.billableHours || liveBilling.billableHours} billable hrs @ ₹{booking.pricingSnapshot?.baseHourlyRate || 200}/hr)
               </span>
             </div>
-
-            <div className="flex justify-between items-center text-slate-600">
+            <div className="flex justify-between text-slate-600">
               <span>Time-based Charge:</span>
               <span className="font-bold text-slate-900">₹{booking.timeBasedCharge || liveBilling.timeBasedCharge}</span>
             </div>
-
             {(booking.distanceBasedCharge || 0) > 0 && (
-              <div className="flex justify-between items-center text-slate-600">
-                <span>Distance Extra Charge:</span>
+              <div className="flex justify-between text-slate-600">
+                <span>Extra Km Charge:</span>
                 <span className="font-bold text-slate-900">₹{booking.distanceBasedCharge}</span>
               </div>
             )}
-
             {(booking.nightCharges || 0) > 0 && (
-              <div className="flex justify-between items-center text-slate-600">
+              <div className="flex justify-between text-slate-600">
                 <span>Night Driving Allowance:</span>
                 <span className="font-bold text-slate-900">₹{booking.nightCharges}</span>
               </div>
             )}
-
-            <div className="flex justify-between items-center text-slate-600">
-              <span>Payment Mode:</span>
-              <span className="font-extrabold text-brand-700 uppercase">Cash to Driver</span>
-            </div>
-
-            <div className="flex justify-between items-center text-slate-600">
-              <span>Payment Collection Status:</span>
+            <div className="flex justify-between text-slate-600 pt-2 border-t border-slate-100">
+              <span>Payment Status:</span>
               <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
                 booking.cashCollected
-                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                  : 'bg-amber-100 text-amber-800 border border-amber-300'
+                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                  : 'bg-amber-100 text-amber-800 border border-amber-200'
               }`}>
-                {booking.cashCollected ? 'Cash Payment Received • Ride Closed' : 'Awaiting Driver Cash Receipt Confirmation'}
+                {booking.cashCollected ? 'Cash Collected & Confirmed' : `Pay ₹${booking.finalFare || liveBilling.totalEstimatedOrFinal} Cash to Driver`}
               </span>
-            </div>
-
-            <div className="pt-2 border-t border-slate-200 flex justify-between items-center text-sm font-black">
-              <span className="text-slate-900">Total Final Fare (Pay by Cash):</span>
-              <span className="text-2xl text-emerald-700">₹{booking.finalFare || liveBilling.totalEstimatedOrFinal}</span>
             </div>
           </div>
 
-          {booking.cashCollected ? (
-            <div className="mt-4 p-3.5 rounded-2xl bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-black flex items-center justify-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-              <span>Payment Completed • Ride Over. Thank you for riding with LocalDrivers!</span>
-            </div>
-          ) : (
-            <div className="mt-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                Please pay <strong>₹{booking.finalFare || liveBilling.totalEstimatedOrFinal}</strong> in cash directly to <strong>{booking.driverName}</strong>. Screen updates automatically once driver confirms cash received.
-              </span>
-            </div>
-          )}
-
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
             <span className="text-[11px] text-slate-500">
-              Distance Record: {booking.distanceSource === 'odometer' ? 'Verified by Odometer' : 'Estimated road-route'}
+              Distance: {booking.actualTraveledKm ? `${booking.actualTraveledKm} km` : `${booking.estimatedDistanceKm || 10} km est.`}
             </span>
             <button
               onClick={() => setShowDisputeModal(true)}
-              className="text-xs font-bold text-red-600 hover:text-red-700 underline"
+              className="text-xs font-bold text-red-600 hover:underline cursor-pointer"
             >
               Dispute Bill / Report Issue
             </button>
@@ -778,18 +678,75 @@ export const BookingDetailPage: React.FC = () => {
         </div>
       )}
 
+      {/* 5. SECONDARY DETAILS (Vehicle, Stops, Notes, Pricing Rules, Optional Map Links) */}
+      <div className="bg-white rounded-2xl p-5 border border-slate-200 space-y-3 text-xs">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+          <h3 className="font-extrabold text-slate-900 text-sm">Trip &amp; Pricing Details</h3>
+          <span className="text-[11px] font-bold text-slate-500">
+            {booking.estimatedDistanceKm || 10} km route • {booking.isReturnTrip ? 'Round Trip' : 'One-Way'}
+          </span>
+        </div>
+
+        {(booking.vehicleType || booking.vehicleModel) && (
+          <div className="flex justify-between text-slate-600">
+            <span>Vehicle:</span>
+            <span className="font-bold text-slate-900">
+              {booking.vehicleType || 'Car'}{booking.vehicleModel ? ` • ${booking.vehicleModel}` : ''}
+            </span>
+          </div>
+        )}
+
+        {booking.intermediateStops && booking.intermediateStops.length > 0 && (
+          <div className="space-y-1">
+            <span className="text-slate-500 font-semibold block">Intermediate Stops:</span>
+            <ul className="list-disc list-inside text-slate-800 font-medium space-y-0.5">
+              {booking.intermediateStops.map((s, idx) => (
+                <li key={s.id || idx}>{s.address}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="text-slate-600 space-y-1 pt-1">
+          <div>
+            <strong>Pricing Basis:</strong> {booking.billingMethod || 'Hourly'} • Included: {booking.serviceTitle === 'Outstation Driver' ? `${booking.pricingSnapshot?.includedKmPerDay || 250} km/day` : `Min ${booking.pricingSnapshot?.minimumHours || 2} hrs`}
+          </div>
+          {booking.notes && (
+            <div className="text-slate-500"><strong>Notes:</strong> {booking.notes}</div>
+          )}
+        </div>
+
+        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-4 text-[11px]">
+          <a
+            href={pickupMapsLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-bold text-brand-600 hover:underline inline-flex items-center gap-1"
+          >
+            <span>Pickup Pin on Maps</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
+          <a
+            href={directionsMapsLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-bold text-slate-600 hover:underline inline-flex items-center gap-1"
+          >
+            <span>View Full Route on Maps</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
+      </div>
+
       {/* DISPUTE STATUS BANNER */}
       {booking.status === 'Disputed' && (
-        <div className="p-4 bg-red-50 rounded-2xl border border-red-200 text-red-900 text-xs mb-6 space-y-1">
+        <div className="p-4 bg-red-50 rounded-2xl border border-red-200 text-red-900 text-xs space-y-1">
           <span className="font-black flex items-center gap-1.5">
             <AlertTriangle className="w-4 h-4 text-red-600" />
             Dispute Flagged for Administration Review
           </span>
           <p className="text-red-800">
             Reason: {booking.disputeReason || 'Customer reported a billing or trip discrepancy.'}
-          </p>
-          <p className="text-[11px] text-red-700">
-            Our 24/7 Operations team at Jubilee Hills will review the server timestamps and contact both parties.
           </p>
         </div>
       )}

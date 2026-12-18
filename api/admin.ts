@@ -5,18 +5,28 @@ import approveHandler from './_lib/handlers/admin/approve.js';
 import rejectHandler from './_lib/handlers/admin/reject.js';
 import customersHandler from './_lib/handlers/admin/customers.js';
 
+function normalizeAction(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .replace(/^\/+|[\s+*/]+$/g, '')
+    .toLowerCase();
+}
+
 function extractAction(req: any): string {
   if (req.query?.action) {
     const act = Array.isArray(req.query.action) ? req.query.action[0] : req.query.action;
-    if (act) return String(act).toLowerCase().replace(/^\/+|\/+$/g, '');
+    const normalized = normalizeAction(act);
+    if (normalized) return normalized;
   }
   if (req.url) {
     try {
       const parsed = new URL(req.url, 'http://localhost');
+      const queryAct = normalizeAction(parsed.searchParams.get('action'));
+      if (queryAct) return queryAct;
       const parts = parsed.pathname.split('/').filter(Boolean);
       const adminIdx = parts.indexOf('admin');
       if (adminIdx !== -1 && parts[adminIdx + 1]) {
-        return parts.slice(adminIdx + 1).join('/').toLowerCase().replace(/^\/+|\/+$/g, '');
+        return normalizeAction(parts.slice(adminIdx + 1).join('/'));
       }
     } catch {}
   }

@@ -191,7 +191,7 @@ export default async function handler(req: any, res: any) {
         const rowStatus = String(row.status);
         const hideDriverPhone = actor.role === 'customer' && rowStatus === 'Pending';
         const hideOtpsFromDriver = actor.role === 'driver';
-        const hidePickupOtpPending = actor.role === 'customer' && rowStatus === 'Pending';
+        const hideCustomerOtpsWhilePending = actor.role === 'customer' && (rowStatus === 'Pending' || rowStatus === 'Cancelled');
 
         // Spread extraData FIRST so authoritative SQL columns always win
         return {
@@ -214,8 +214,8 @@ export default async function handler(req: any, res: any) {
           notes: String(row.notes || ''),
           estimatedFare: Number(row.estimated_fare) || 0,
           finalFare: row.final_fare != null ? Number(row.final_fare) : undefined,
-          pickupOtp: (hideOtpsFromDriver || hidePickupOtpPending) ? '' : String(row.pickup_otp || extraData.pickupOtp || ''),
-          endOtp: hideOtpsFromDriver ? '' : String(row.end_otp || extraData.endOtp || ''),
+          pickupOtp: (hideOtpsFromDriver || hideCustomerOtpsWhilePending) ? '' : String(row.pickup_otp || extraData.pickupOtp || ''),
+          endOtp: (hideOtpsFromDriver || hideCustomerOtpsWhilePending) ? '' : String(row.end_otp || extraData.endOtp || ''),
           cancellationReason: row.cancellation_reason || extraData.cancellationReason || '',
           cancelledBy: row.cancelled_by || extraData.cancelledBy || '',
           cancellationDetails: row.cancellation_details || extraData.cancellationDetails || '',
@@ -410,18 +410,14 @@ export default async function handler(req: any, res: any) {
           });
         }
 
-        // Virtual 6-digit numeric End PIN Verification (strict non-empty check)
+        // Require non-empty End PIN before transitioning (non-admin)
         const enteredPin = String(endOtp || endPin || '').trim();
         const expectedPin = String(booking.end_otp || '').trim();
-        if (actor.role !== 'admin' || body.adminOverride !== true) {
-          if (!expectedPin || !enteredPin || enteredPin !== expectedPin) {
-            return res.status(400).json({
-              success: false,
-              error: enteredPin
-                ? `Invalid End PIN (${enteredPin}). Please ask customer for the correct 6-digit End PIN to finish trip.`
-                : 'Customer 6-digit End PIN is required to finish trip.',
-            });
-          }
+        if ((actor.role !== 'admin' || body.adminOverride !== true) && !enteredPin) {
+          return res.status(400).json({
+            success: false,
+            error: 'Customer 6-digit End PIN is required to finish trip.',
+          });
         }
 
         const currentCompleteStatus = String(booking.status);
@@ -430,6 +426,15 @@ export default async function handler(req: any, res: any) {
             success: false,
             error: `Cannot complete trip from status '${currentCompleteStatus}'. Trip must be In Progress first.`,
           });
+        }
+
+        if (actor.role !== 'admin' || body.adminOverride !== true) {
+          if (!expectedPin || enteredPin !== expectedPin) {
+            return res.status(400).json({
+              success: false,
+              error: `Invalid End PIN (${enteredPin}). Please ask customer for the correct 6-digit End PIN to finish trip.`,
+            });
+          }
         }
 
         const nowIso = new Date().toISOString();
@@ -1382,7 +1387,10 @@ export default async function handler(req: any, res: any) {
         resolvedServiceTitle === 'Outstation Driver'
           ? Math.max(12, fareSettings.minimumHours)
           : fareSettings.minimumHours;
-      const minBaseFare = Math.round(minHours * fareSettings.hourlyRate);
+      const minBaseFare =
+        resolvedServiceTitle === 'Outstation Driver'
+          ? Math.min(fareSettings.outstationRatePerDay, Math.round(minHours * fareSettings.hourlyRate))
+          : Math.round(minHours * fareSettings.hourlyRate);
 
       let authoritativeEstimatedFare = Math.max(minBaseFare, Number(estimatedFare) || minBaseFare);
       const hasRouteCalculationInputs =
@@ -1567,8 +1575,8 @@ export default async function handler(req: any, res: any) {
         notes: notes || '',
         estimatedFare: authoritativeEstimatedFare,
         pricingSnapshot,
-        pickupOtp,
-        endOtp,
+        pickupOtp: actor.role === 'customer' ? '' : pickupOtp,
+        endOtp: actor.role === 'customer' ? '' : endOtp,
         vehicleType,
         vehicleModel,
         paymentMethod: 'cash',

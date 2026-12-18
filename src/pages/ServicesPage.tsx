@@ -12,6 +12,7 @@ import { Driver, ServiceCategory } from '../types';
 export const ServicesPage: React.FC = () => {
   const navigate = useNavigate();
   const [services, setServices] = useState<ServiceCategory[]>([]);
+  const [approvedDrivers, setApprovedDrivers] = useState<Driver[]>(() => driversService.getApprovedDrivers());
   const [selectedService, setSelectedService] = useState<any>(null);
   const [selectedDriverForBooking, setSelectedDriverForBooking] = useState<Driver | null>(null);
 
@@ -21,6 +22,9 @@ export const ServicesPage: React.FC = () => {
 
   useEffect(() => {
     loadServices();
+    driversService.getApprovedDriversAsync().then(list => {
+      if (Array.isArray(list)) setApprovedDrivers(list);
+    }).catch(() => {});
     const unsubscribe = dbService.subscribe(() => {
       loadServices();
     });
@@ -107,12 +111,16 @@ export const ServicesPage: React.FC = () => {
 
               <button
                 onClick={() => {
-                  const driversList = driversService.getApprovedDrivers();
+                  const driversList = approvedDrivers.length > 0 ? approvedDrivers : driversService.getApprovedDrivers();
                   const driver = driversList.find(d => d.services.includes(srv.title as any)) || driversList[0];
+                  if (!driver) {
+                    navigate(`/find-drivers?service=${encodeURIComponent(srv.title)}`);
+                    return;
+                  }
                   setSelectedService(srv.title);
                   setSelectedDriverForBooking(driver);
                 }}
-                className="px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs rounded-xl shadow-md transition-colors flex items-center gap-1.5"
+                className="px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs rounded-xl shadow-sm transition-colors flex items-center gap-1.5"
               >
                 Book {srv.title.split(' ')[0]}
                 <ArrowRight className="w-4 h-4" />
@@ -130,7 +138,15 @@ export const ServicesPage: React.FC = () => {
             setSelectedDriverForBooking(null);
             setSelectedService(null);
           }}
-          onBookingComplete={(b) => console.log('Booking complete:', b)}
+          onBookingComplete={(b) => {
+            setSelectedDriverForBooking(null);
+            setSelectedService(null);
+            if (b?.id) {
+              navigate(`/bookings/${b.id}`);
+            } else {
+              navigate('/bookings');
+            }
+          }}
         />
       )}
     </div>

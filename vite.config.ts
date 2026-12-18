@@ -39,40 +39,46 @@ function apiDevPlugin(): Plugin {
         (req as any).body = body;
 
         try {
-          if (url === '/api/drivers/register') {
-            const { default: handler } = await server.ssrLoadModule('./api/drivers/register.ts');
-            return await handler(req, customRes);
-          }
-          if (url === '/api/drivers/login') {
-            const { default: handler } = await server.ssrLoadModule('./api/drivers/login.ts');
+          if (url.startsWith('/api/drivers/')) {
+            const action = url.slice('/api/drivers/'.length).replace(/\/+$/, '');
+            (req as any).query = { ...(req as any).query, action };
+            const { default: handler } = await server.ssrLoadModule('./api/drivers.ts');
             return await handler(req, customRes);
           }
           if (url === '/api/drivers') {
-            const { default: handler } = await server.ssrLoadModule('./api/drivers/index.ts');
+            const { default: handler } = await server.ssrLoadModule('./api/drivers.ts');
             return await handler(req, customRes);
           }
-          if (url === '/api/admin/login') {
-            const { default: handler } = await server.ssrLoadModule('./api/admin/login.ts');
+          if (url.startsWith('/api/customers/')) {
+            const action = url.slice('/api/customers/'.length).replace(/\/+$/, '');
+            (req as any).query = { ...(req as any).query, action };
+            const { default: handler } = await server.ssrLoadModule('./api/customers.ts');
             return await handler(req, customRes);
           }
-          if (url === '/api/admin/pending-drivers') {
-            const { default: handler } = await server.ssrLoadModule('./api/admin/pending-drivers.ts');
+          if (url === '/api/customers') {
+            const { default: handler } = await server.ssrLoadModule('./api/customers.ts');
             return await handler(req, customRes);
           }
-          if (url === '/api/admin/all-drivers') {
-            const { default: handler } = await server.ssrLoadModule('./api/admin/all-drivers.ts');
+          if (url.startsWith('/api/admin/')) {
+            const action = url.slice('/api/admin/'.length).replace(/\/+$/, '');
+            (req as any).query = { ...(req as any).query, action };
+            const { default: handler } = await server.ssrLoadModule('./api/admin.ts');
             return await handler(req, customRes);
           }
-          if (url === '/api/admin/approve') {
-            const { default: handler } = await server.ssrLoadModule('./api/admin/approve.ts');
-            return await handler(req, customRes);
-          }
-          if (url === '/api/admin/reject') {
-            const { default: handler } = await server.ssrLoadModule('./api/admin/reject.ts');
+          if (url === '/api/admin') {
+            const { default: handler } = await server.ssrLoadModule('./api/admin.ts');
             return await handler(req, customRes);
           }
           if (url === '/api/bookings') {
             const { default: handler } = await server.ssrLoadModule('./api/bookings.ts');
+            return await handler(req, customRes);
+          }
+          if (url === '/api/fares') {
+            const { default: handler } = await server.ssrLoadModule('./api/fares.ts');
+            return await handler(req, customRes);
+          }
+          if (url === '/api/notifications') {
+            const { default: handler } = await server.ssrLoadModule('./api/notifications.ts');
             return await handler(req, customRes);
           }
           if (url === '/api/upload') {
@@ -111,6 +117,17 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 3000,
       host: true,
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+            'vendor-firebase': ['firebase/app', 'firebase/auth'],
+            'vendor-icons': ['lucide-react'],
+          },
+        },
+      },
     },
   };
 });
